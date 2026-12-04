@@ -19,13 +19,18 @@ class Run:
     provider: str
     machine: str
     remote_ref: str = ""
+    remote_dir: str = ""
     status: str = "queued"
     submitted_at: str = ""
     finished_at: str = ""
 
 
-def _now() -> str:
+def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _now() -> str:
+    return now()
 
 
 def create(

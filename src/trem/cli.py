@@ -1,4 +1,4 @@
-"""Command line for trem (phase 1: nucleus, no runners yet)."""
+"""Command line for trem."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.set_defaults(func=cmd_job_init)
 
     for name in ["run", "status", "fetch"]:
-        p = sub.add_parser(name, help=f"{name} (arrives with runners).")
+        p = sub.add_parser(name, help=f"{name} (not available yet).")
         p.add_argument("args", nargs="*")
         p.set_defaults(func=cmd_stub)
 
@@ -98,7 +98,7 @@ def cmd_job_init(argv: argparse.Namespace) -> int:
 
 
 def cmd_stub(argv: argparse.Namespace) -> int:
-    print(f"{argv.command}: not implemented in phase 1", file=sys.stderr)
+    print(f"{argv.command}: not implemented yet", file=sys.stderr)
     return 2
 
 

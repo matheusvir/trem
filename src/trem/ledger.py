@@ -1,4 +1,4 @@
-"""Local run ledger: runs/<id>/run.json survives session switches."""
+"""Local run ledger: runs/<id>/run.json persists across invocations."""
 
 from __future__ import annotations
 

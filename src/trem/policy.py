@@ -16,7 +16,7 @@ ACCELERATOR_MACHINE = {
     "tpu": "tpu",
 }
 
-# GPUs each provider can offer; refined by doctor in later phases.
+# GPUs each provider can offer; doctor replaces this with live data when available.
 DEFAULT_GPUS = {"colab": ["t4", "l4", "g4", "a100", "h100"], "kaggle": ["t4", "a100"]}
 
 

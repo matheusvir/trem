@@ -9,4 +9,4 @@ def test_doctor_reports_no_providers(capsys):
 
 def test_runner_stubs_exit_nonzero(capsys):
     assert main(["run"]) == 2
-    assert "not implemented in phase 1" in capsys.readouterr().err
+    assert "not implemented yet" in capsys.readouterr().err

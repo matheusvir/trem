@@ -135,3 +135,12 @@ def write_skeleton(path: str | Path) -> Path:
         raise JobError(f"refusing to overwrite existing file: {out}")
     out.write_text(SKELETON)
     return out
+
+
+def dump(path: str | Path, raw: dict) -> JobSpec:
+    spec = validate(raw)
+    out = Path(path)
+    if out.exists():
+        raise JobError(f"refusing to overwrite existing file: {out}")
+    out.write_text(yaml.safe_dump(raw, sort_keys=False))
+    return spec

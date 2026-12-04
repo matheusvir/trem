@@ -13,6 +13,15 @@ ACCELERATOR_MACHINE = {
     "tpu": "tpu",
 }
 
+# GPUs each provider can offer; refined by doctor in later phases.
+DEFAULT_GPUS = {"colab": ["t4", "l4", "a100"], "kaggle": ["t4", "a100"]}
+
+
+def default_availability() -> dict:
+    return {
+        provider: {"available": True, "gpus": list(gpus)} for provider, gpus in DEFAULT_GPUS.items()
+    }
+
 
 class PolicyError(ValueError):
     """No viable placement for this job."""

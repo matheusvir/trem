@@ -1,9 +1,13 @@
-"""Command line for trem (phase 0: scaffolding)."""
+"""Command line for trem (phase 1: nucleus, no runners yet)."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+
+from trem import analyze as analyze_mod
+from trem import job as job_mod
+from trem import policy as policy_mod
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,19 +18,29 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_doctor = sub.add_parser("doctor", help="Check local runners and auth.")
-    p_doctor.add_argument("--json", action="store_true", help="Machine readable output.")
+    p_doctor.add_argument("--json", action="store_true")
     p_doctor.set_defaults(func=cmd_doctor)
 
-    for name, help_text in [
-        ("analyze", "Classify a training script."),
-        ("plan", "Show where a job would run."),
-        ("run", "Execute a job on a provider."),
-        ("status", "Show status of a run."),
-        ("fetch", "Download artifacts of a run."),
-        ("job", "Manage job specs."),
-    ]:
-        p = sub.add_parser(name, help=help_text)
-        p.add_argument("args", nargs="*", help="Reserved for later phases.")
+    p_analyze = sub.add_parser("analyze", help="Classify a training script.")
+    p_analyze.add_argument("script", help="Training script to classify.")
+    p_analyze.add_argument("--draft", help="Write a draft job.yaml here.")
+    p_analyze.set_defaults(func=cmd_analyze)
+
+    p_plan = sub.add_parser("plan", help="Show where a job would run.")
+    p_plan.add_argument("--config", required=True, help="Job spec file.")
+    p_plan.add_argument("--no-colab", action="store_true")
+    p_plan.add_argument("--no-kaggle", action="store_true")
+    p_plan.set_defaults(func=cmd_plan)
+
+    p_job = sub.add_parser("job", help="Manage job specs.")
+    job_sub = p_job.add_subparsers(dest="job_command", required=True)
+    p_init = job_sub.add_parser("init", help="Write a job.yaml skeleton.")
+    p_init.add_argument("path", nargs="?", default="job.yaml")
+    p_init.set_defaults(func=cmd_job_init)
+
+    for name in ["run", "status", "fetch"]:
+        p = sub.add_parser(name, help=f"{name} (arrives with runners).")
+        p.add_argument("args", nargs="*")
         p.set_defaults(func=cmd_stub)
 
     return parser
@@ -40,8 +54,51 @@ def cmd_doctor(argv: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_analyze(argv: argparse.Namespace) -> int:
+    result = analyze_mod.analyze_script(argv.script)
+    print(f"kind={result.kind} confidence={result.confidence}")
+    for reason in result.reasons:
+        print(f"- {reason}")
+    if argv.draft:
+        raw = analyze_mod.draft_job(argv.script)
+        job_mod.dump(argv.draft, raw)
+        print(f"draft written to {argv.draft} (confirm before use)")
+    return 0
+
+
+def cmd_plan(argv: argparse.Namespace) -> int:
+    try:
+        spec = job_mod.load(argv.config)
+    except job_mod.JobError as exc:
+        print(f"invalid job: {exc}", file=sys.stderr)
+        return 2
+    availability = policy_mod.default_availability()
+    if argv.no_colab:
+        availability["colab"] = {"available": False, "reason": "disabled by flag"}
+    if argv.no_kaggle:
+        availability["kaggle"] = {"available": False, "reason": "disabled by flag"}
+    try:
+        result = policy_mod.plan(spec, availability)
+    except policy_mod.PolicyError as exc:
+        print(f"no placement: {exc}", file=sys.stderr)
+        return 1
+    print(f"provider={result.provider} machine={result.machine}")
+    print(result.reason)
+    return 0
+
+
+def cmd_job_init(argv: argparse.Namespace) -> int:
+    try:
+        job_mod.write_skeleton(argv.path)
+    except job_mod.JobError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"skeleton written to {argv.path}")
+    return 0
+
+
 def cmd_stub(argv: argparse.Namespace) -> int:
-    print(f"{argv.command}: not implemented in phase 0", file=sys.stderr)
+    print(f"{argv.command}: not implemented in phase 1", file=sys.stderr)
     return 2
 
 

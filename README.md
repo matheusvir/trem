@@ -44,3 +44,23 @@ manager); extra project files are not uploaded. Main outputs belong
 under the `{out}` directory from `run_cmd`, or list exact remote paths
 in `artifacts`. Keep the VM for inspection with `trem run --keep`,
 then `trem fetch <run-id>` later.
+
+## Kaggle smoke test
+
+Requires `~/.kaggle/kaggle.json` with username and key (phone-verified
+account for GPU). Check first:
+
+```sh
+trem doctor
+```
+
+Expected: `kaggle: ok (<username>)`. Then run a single-file CPU job:
+
+```sh
+trem run --config job.yaml --script train.py --seed 7 --yes --provider kaggle
+```
+
+`trem run` pushes a kernel named `trem-<run-id>`, waits for completion,
+downloads `/kaggle/working` into the run directory and writes
+`manifest.json`. Interrupting with Ctrl-C leaves the run marked
+`running`; collect it later with `trem fetch <run-id> --config job.yaml`.

@@ -8,6 +8,8 @@ import sys
 from trem import analyze as analyze_mod
 from trem import job as job_mod
 from trem import policy as policy_mod
+from trem.adapters import colab as colab_mod
+from trem.adapters.base import find_binary
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,10 +49,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_doctor(argv: argparse.Namespace) -> int:
+    state = {"kaggle": "adapter not available yet", "colab": colab_mod.probe()}
+    if find_binary("kaggle") is None:
+        state["kaggle"] = "binary not found: kaggle"
     if argv.json:
-        print('{"kaggle": "unknown", "colab": "unknown"}')
+        import json
+
+        print(json.dumps(state, indent=2, default=str))
     else:
-        print("no providers configured")
+        colab_state = state["colab"]
+        if colab_state.get("available"):
+            print(f"colab: ok ({colab_state.get('version', 'unknown version')})")
+        else:
+            print(f"colab: unavailable ({colab_state.get('reason')})")
+        print(f"kaggle: {state['kaggle']}")
     return 0
 
 

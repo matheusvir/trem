@@ -1,0 +1,137 @@
+"""Job spec: the per-project contract for a dispatchable training job."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+ACCELERATORS = ("none", "gpu-t4", "gpu-l4", "gpu-a100", "gpu-any", "tpu")
+SIZES = ("light", "medium", "long")
+SIZE_HOURS = {"light": 2.0, "medium": 12.0, "long": None}
+PROVIDERS = ("kaggle", "colab")
+DEFAULT_PROVIDER_PREF = ["colab", "kaggle"]
+
+KNOWN_KEYS = {
+    "accelerator",
+    "vram_gb",
+    "size",
+    "est_hours",
+    "deps",
+    "artifacts",
+    "provider_pref",
+    "run_cmd",
+}
+
+SKELETON = """\
+# trem job spec. analyze drafts it, a human confirms it.
+accelerator: none  # none | gpu-t4 | gpu-l4 | gpu-a100 | gpu-any | tpu
+vram_gb: 0
+size: medium  # light (<2h) | medium (<=12h) | long (>12h)
+# est_hours: 6  # exact estimate; required when size is long
+deps: requirements.txt  # or null
+artifacts:
+  - metrics.json
+provider_pref: [colab, kaggle]
+run_cmd: "python train.py --seed {seed}"
+"""
+
+
+class JobError(ValueError):
+    """Invalid job spec."""
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    accelerator: str = "none"
+    vram_gb: float = 0
+    size: str = "medium"
+    est_hours: float | None = None
+    deps: str | None = None
+    artifacts: list[str] = field(default_factory=list)
+    provider_pref: list[str] = field(default_factory=lambda: list(DEFAULT_PROVIDER_PREF))
+    run_cmd: str = "python train.py --seed {seed}"
+
+    def effective_hours(self) -> float | None:
+        if self.est_hours is not None:
+            return self.est_hours
+        return SIZE_HOURS[self.size]
+
+    def needs_chain(self) -> bool:
+        hours = self.effective_hours()
+        return hours is None or hours > 12
+
+
+def load(path: str | Path) -> JobSpec:
+    raw = yaml.safe_load(Path(path).read_text()) or {}
+    if not isinstance(raw, dict):
+        raise JobError("job file must contain a mapping")
+    unknown = set(raw) - KNOWN_KEYS
+    if unknown:
+        raise JobError(f"unknown keys: {sorted(unknown)}")
+    return validate(dict(raw))
+
+
+def validate(raw: dict) -> JobSpec:
+    accelerator = raw.get("accelerator", "none")
+    if accelerator not in ACCELERATORS:
+        raise JobError(f"accelerator must be one of {list(ACCELERATORS)}")
+
+    try:
+        vram_gb = float(raw.get("vram_gb", 0))
+    except (TypeError, ValueError):
+        raise JobError("vram_gb must be a number")
+    if vram_gb < 0:
+        raise JobError("vram_gb must be >= 0")
+    if accelerator == "none" and vram_gb != 0:
+        raise JobError("vram_gb must be 0 when accelerator is none")
+
+    size = raw.get("size", "medium")
+    if size not in SIZES:
+        raise JobError(f"size must be one of {list(SIZES)}")
+
+    est_hours = raw.get("est_hours")
+    if est_hours is not None:
+        try:
+            est_hours = float(est_hours)
+        except (TypeError, ValueError):
+            raise JobError("est_hours must be a number")
+        if est_hours <= 0:
+            raise JobError("est_hours must be > 0")
+
+    artifacts = raw.get("artifacts", [])
+    if not isinstance(artifacts, list) or not all(isinstance(a, str) for a in artifacts):
+        raise JobError("artifacts must be a list of strings")
+
+    provider_pref = raw.get("provider_pref", list(DEFAULT_PROVIDER_PREF))
+    if not isinstance(provider_pref, list) or not provider_pref:
+        raise JobError("provider_pref must be a non-empty list")
+    bad = [p for p in provider_pref if p not in PROVIDERS]
+    if bad:
+        raise JobError(f"unknown providers: {bad}")
+
+    run_cmd = raw.get("run_cmd", "python train.py --seed {seed}")
+    if not isinstance(run_cmd, str) or not run_cmd.strip():
+        raise JobError("run_cmd must be a non-empty string")
+    if "{seed}" not in run_cmd:
+        raise JobError("run_cmd must contain a {seed} placeholder")
+
+    return JobSpec(
+        accelerator=accelerator,
+        vram_gb=vram_gb,
+        size=size,
+        est_hours=est_hours,
+        deps=raw.get("deps"),
+        artifacts=list(artifacts),
+        provider_pref=list(provider_pref),
+        run_cmd=run_cmd,
+    )
+
+
+def write_skeleton(path: str | Path) -> Path:
+    out = Path(path)
+    if out.exists():
+        raise JobError(f"refusing to overwrite existing file: {out}")
+    out.write_text(SKELETON)
+    return out

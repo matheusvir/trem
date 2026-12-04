@@ -1,0 +1,63 @@
+import pytest
+
+from trem import job
+
+
+def test_load_minimal_defaults(tmp_path):
+    p = tmp_path / "job.yaml"
+    p.write_text('run_cmd: "python train.py --seed {seed}"\n')
+    spec = job.load(p)
+    assert spec.accelerator == "none"
+    assert spec.provider_pref == ["colab", "kaggle"]
+    assert spec.effective_hours() == 12.0
+    assert not spec.needs_chain()
+
+
+def test_load_full(tmp_path):
+    p = tmp_path / "job.yaml"
+    p.write_text(
+        "accelerator: gpu-t4\nvram_gb: 12\nsize: light\nest_hours: 1.5\n"
+        "deps: requirements.txt\nartifacts: [weights/, metrics.json]\n"
+        "provider_pref: [kaggle, colab]\n"
+        'run_cmd: "python train.py --seed {seed} --out {out}"\n'
+    )
+    spec = job.load(p)
+    assert spec.accelerator == "gpu-t4"
+    assert spec.effective_hours() == 1.5
+
+
+def test_long_without_hours_needs_chain(tmp_path):
+    p = tmp_path / "job.yaml"
+    p.write_text('size: long\nrun_cmd: "python train.py --seed {seed}"\n')
+    assert job.load(p).needs_chain()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'accelerator: gpu-x\nrun_cmd: "python train.py --seed {seed}"\n',
+        'accelerator: none\nvram_gb: 8\nrun_cmd: "python train.py --seed {seed}"\n',
+        'bogus: 1\nrun_cmd: "python train.py --seed {seed}"\n',
+        'run_cmd: "python train.py"\n',
+        'size: huge\nrun_cmd: "python train.py --seed {seed}"\n',
+        'provider_pref: [aws]\nrun_cmd: "python train.py --seed {seed}"\n',
+    ],
+)
+def test_invalid_rejected(tmp_path, body):
+    p = tmp_path / "job.yaml"
+    p.write_text(body)
+    with pytest.raises(job.JobError):
+        job.load(p)
+
+
+def test_skeleton_refuses_overwrite(tmp_path):
+    p = tmp_path / "job.yaml"
+    p.write_text("x: 1\n")
+    with pytest.raises(job.JobError):
+        job.write_skeleton(p)
+
+
+def test_skeleton_loads_clean(tmp_path):
+    p = job.write_skeleton(tmp_path / "job.yaml")
+    spec = job.load(p)
+    assert spec.accelerator == "none"

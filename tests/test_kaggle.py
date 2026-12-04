@@ -105,6 +105,14 @@ def test_finished_keywords():
     assert not kaggle.finished("running")
 
 
+def test_wait_polls_until_terminal():
+    seen = []
+    polls = iter(["running", "running", "COMPLETE"])
+    out = kaggle.wait("u/s", _poll=lambda ref: next(polls), _sleep=seen.append, interval=60)
+    assert out == "COMPLETE"
+    assert seen == [60, 60]
+
+
 def test_push_uses_kernels_push(tmp_path):
     calls = []
     kaggle.push(tmp_path, runner=lambda argv, stdin=None: calls.append(argv))

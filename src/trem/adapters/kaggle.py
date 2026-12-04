@@ -147,3 +147,16 @@ def fetch(ref: str, out_dir: str | Path, runner=None) -> None:
 def finished(stdout: str) -> bool:
     lowered = stdout.lower()
     return any(word in lowered for word in ("complete", "error", "failed", "cancelled"))
+
+
+def wait(ref: str, *, interval: int = 60, _poll=None, _sleep=None) -> str:
+    """Poll until the kernel reaches a terminal state. Returns final output."""
+    import time
+
+    poll = _poll or live_status
+    sleep = _sleep or time.sleep
+    while True:
+        out = poll(ref)
+        if finished(out):
+            return out
+        sleep(interval)

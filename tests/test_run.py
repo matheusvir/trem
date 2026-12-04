@@ -8,6 +8,10 @@ from trem.adapters.base import AdapterError
 from trem.cli import main
 
 
+def colab_up(monkeypatch):
+    monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
+
+
 def project(tmp_path):
     (tmp_path / "train.py").write_text("print('hi')\n")
     config = tmp_path / "job.yaml"
@@ -19,6 +23,7 @@ def project(tmp_path):
 
 
 def test_run_collects_and_finishes(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
     config = project(tmp_path)
     calls = []
     monkeypatch.setattr(
@@ -60,8 +65,15 @@ def test_run_needs_yes(tmp_path, capsys):
     )
 
 
-def test_run_kaggle_not_available(tmp_path, capsys):
+def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod, "probe", lambda: {"available": True, "username": "user1"}
+    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    runs = tmp_path / "runs"
     assert (
         main(
             [
@@ -75,14 +87,21 @@ def test_run_kaggle_not_available(tmp_path, capsys):
                 "--yes",
                 "--provider",
                 "kaggle",
+                "--runs-dir",
+                str(runs),
             ]
         )
-        == 2
+        == 0
     )
-    assert "not available yet" in capsys.readouterr().err
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    run = ledger.load(runs, run_id)
+    assert run.status == "done"
+    assert run.remote_ref == f"user1/trem-{run_id}"
+    assert (runs / run_id / "kernel" / "kernel-metadata.json").exists()
 
 
 def test_run_failure_marks_failed(tmp_path, monkeypatch):
+    colab_up(monkeypatch)
     config = project(tmp_path)
 
     def fake(argv, stdin=None):
@@ -113,6 +132,7 @@ def test_run_failure_marks_failed(tmp_path, monkeypatch):
 
 
 def test_status_and_fetch(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
     config = project(tmp_path)
     monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
     runs = tmp_path / "runs"
@@ -152,7 +172,66 @@ def test_status_and_fetch(tmp_path, monkeypatch, capsys):
     assert (out / "manifest.json").exists()
 
 
-def test_status_unknown_run(tmp_path, capsys):
+def test_run_refuses_when_provider_down(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli_mod.colab_mod, "probe", lambda: {"available": False, "reason": "no auth"}
+    )
+    config = project(tmp_path)
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(tmp_path / "runs"),
+            ]
+        )
+        == 1
+    )
+    assert "unavailable" in capsys.readouterr().err
+
+
+def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod, "probe", lambda: {"available": True, "username": "user1"}
+    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    fetched = []
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod, "fetch", lambda ref, out: fetched.append((ref, str(out)))
+    )
+    runs = tmp_path / "runs"
+    main(
+        [
+            "run",
+            "--config",
+            str(config),
+            "--script",
+            str(tmp_path / "train.py"),
+            "--seed",
+            "7",
+            "--yes",
+            "--provider",
+            "kaggle",
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    out = tmp_path / "again"
+    assert (
+        main(["fetch", run_id, "--config", str(config), "--out", str(out), "--runs-dir", str(runs)])
+        == 0
+    )
+    assert fetched[-1] == (f"user1/trem-{run_id}", str(out))
     assert main(["status", "nope", "--runs-dir", str(tmp_path)]) == 1
 
 

@@ -12,7 +12,8 @@ from trem import manifest as manifest_mod
 from trem import policy as policy_mod
 from trem.adapters import base as base_mod
 from trem.adapters import colab as colab_mod
-from trem.adapters.base import AdapterError, find_binary
+from trem.adapters import kaggle as kaggle_mod
+from trem.adapters.base import AdapterError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,9 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_doctor(argv: argparse.Namespace) -> int:
-    state = {"kaggle": "adapter not available yet", "colab": colab_mod.probe()}
-    if find_binary("kaggle") is None:
-        state["kaggle"] = "binary not found: kaggle"
+    state = {"colab": colab_mod.probe(), "kaggle": kaggle_mod.probe()}
     if argv.json:
         import json
 
@@ -82,7 +81,11 @@ def cmd_doctor(argv: argparse.Namespace) -> int:
             print(f"colab: ok ({colab_state.get('version', 'unknown version')})")
         else:
             print(f"colab: unavailable ({colab_state.get('reason')})")
-        print(f"kaggle: {state['kaggle']}")
+        kaggle_state = state["kaggle"]
+        if kaggle_state.get("available"):
+            print(f"kaggle: ok ({kaggle_state.get('username')})")
+        else:
+            print(f"kaggle: unavailable ({kaggle_state.get('reason')})")
     return 0
 
 
@@ -159,9 +162,11 @@ def cmd_run(argv: argparse.Namespace) -> int:
     except policy_mod.PolicyError as exc:
         print(f"no placement: {exc}", file=sys.stderr)
         return 1
-    if placement.provider != "colab":
-        print(f"{placement.provider} adapter not available yet", file=sys.stderr)
-        return 2
+    probes = {"colab": colab_mod.probe, "kaggle": kaggle_mod.probe}
+    state = probes[placement.provider]()
+    if not state.get("available"):
+        print(f"{placement.provider} unavailable: {state.get('reason')}", file=sys.stderr)
+        return 1
     runs_dir = _Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
     run = ledger_mod.create(
@@ -171,6 +176,15 @@ def cmd_run(argv: argparse.Namespace) -> int:
         provider=placement.provider,
         machine=placement.machine,
     )
+    if placement.provider == "kaggle":
+        return _run_kaggle(argv, spec, placement, run, state)
+    return _run_colab(argv, spec, placement, run)
+
+
+def _run_colab(argv, spec, placement, run) -> int:
+    from pathlib import Path as _Path
+
+    runs_dir = _Path(argv.runs_dir)
     run_dir = runs_dir / run.id
     try:
         seq = colab_mod.build_run_steps(
@@ -207,6 +221,44 @@ def cmd_run(argv: argparse.Namespace) -> int:
     return 0
 
 
+def _run_kaggle(argv, spec, placement, run, state) -> int:
+    from pathlib import Path as _Path
+
+    runs_dir = _Path(argv.runs_dir)
+    run_dir = runs_dir / run.id
+    kernel_dir = run_dir / "kernel"
+    try:
+        bundle = kaggle_mod.build_kernel_dir(
+            spec,
+            placement.machine,
+            script=argv.script,
+            seed=argv.seed,
+            session=run.id,
+            kernel_dir=kernel_dir,
+            username=state.get("username"),
+        )
+    except AdapterError as exc:
+        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        print(str(exc), file=sys.stderr)
+        return 1
+    ledger_mod.update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
+    try:
+        kaggle_mod.push(kernel_dir)
+        final = kaggle_mod.wait(bundle["ref"])
+        kaggle_mod.fetch(bundle["ref"], run_dir)
+    except AdapterError as exc:
+        print(str(exc), file=sys.stderr)
+        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        return 1
+    except KeyboardInterrupt:
+        print("interrupted; run stays marked running, fetch it later", file=sys.stderr)
+        return 130
+    manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=spec.artifacts)
+    ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
+    print(f"run {run.id} done in {run_dir} ({final.strip()[-80:]})")
+    return 0
+
+
 def _best_effort_stop(session: str) -> None:
     try:
         base_mod.run_step(colab_mod.build_stop_step(session).argv)
@@ -239,9 +291,19 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
     except job_mod.JobError as exc:
         print(f"invalid job: {exc}", file=sys.stderr)
         return 2
-    if run.provider != "colab":
-        print(f"{run.provider} adapter not available yet", file=sys.stderr)
-        return 2
+    if run.provider == "kaggle":
+        if not run.remote_ref:
+            print("run has no kernel ref recorded", file=sys.stderr)
+            return 1
+        out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
+        try:
+            kaggle_mod.fetch(run.remote_ref, out)
+        except AdapterError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        manifest_mod.write(out, run=run, artifacts=spec.artifacts)
+        print(f"artifacts in {out}")
+        return 0
     if not run.remote_dir:
         print("run has no remote dir recorded", file=sys.stderr)
         return 1

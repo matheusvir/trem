@@ -4,17 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-MACHINE_VRAM_GB = {"cpu": 0, "t4": 16, "l4": 22, "a100": 40, "tpu": 16}
+# Approximate VRAM per machine, used only for fit warnings.
+MACHINE_VRAM_GB = {"cpu": 0, "t4": 16, "l4": 22, "g4": 16, "a100": 40, "h100": 80, "tpu": 16}
 ACCELERATOR_MACHINE = {
     "none": "cpu",
     "gpu-t4": "t4",
     "gpu-l4": "l4",
+    "gpu-g4": "g4",
     "gpu-a100": "a100",
+    "gpu-h100": "h100",
     "tpu": "tpu",
 }
 
 # GPUs each provider can offer; refined by doctor in later phases.
-DEFAULT_GPUS = {"colab": ["t4", "l4", "a100"], "kaggle": ["t4", "a100"]}
+DEFAULT_GPUS = {"colab": ["t4", "l4", "g4", "a100", "h100"], "kaggle": ["t4", "a100"]}
 
 
 def default_availability() -> dict:

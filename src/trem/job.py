@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-ACCELERATORS = ("none", "gpu-t4", "gpu-l4", "gpu-a100", "gpu-any", "tpu")
+ACCELERATORS = ("none", "gpu-t4", "gpu-l4", "gpu-g4", "gpu-a100", "gpu-h100", "gpu-any", "tpu")
 SIZES = ("light", "medium", "long")
 SIZE_HOURS = {"light": 2.0, "medium": 12.0, "long": None}
 PROVIDERS = ("kaggle", "colab")

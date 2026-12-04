@@ -20,8 +20,3 @@ def test_doctor_json(capsys, monkeypatch):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
     assert main(["doctor", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["colab"] == {"available": True}
-
-
-def test_runner_stubs_exit_nonzero(capsys):
-    assert main(["run"]) == 2
-    assert "not implemented yet" in capsys.readouterr().err

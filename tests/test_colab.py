@@ -1,0 +1,101 @@
+import subprocess
+
+import pytest
+
+from trem import job
+from trem.adapters import colab
+from trem.adapters.base import AdapterError
+
+
+def spec(**kw):
+    base = {"run_cmd": "python train.py --seed {seed} --out {out}"}
+    return job.validate({**base, **kw})
+
+
+def test_gpu_sequence_is_exact(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    s = job.validate(
+        {
+            "accelerator": "gpu-t4",
+            "vram_gb": 12,
+            "deps": "requirements.txt",
+            "artifacts": ["out/weights.bin", "metrics.json"],
+            "run_cmd": "python train.py --seed {seed} --out {out}",
+        }
+    )
+    seq = colab.build_run_steps(s, "t4", script=script, seed=7, session="s1")
+    assert seq.remote_dir == "/content/trem_runs/s1"
+    argvs = [step.argv for step in seq.steps]
+    assert argvs[0] == ["colab", "new", "-s", "s1", "--gpu", "T4"]
+    assert argvs[1] == ["colab", "install", "-s", "s1", "-r", "requirements.txt"]
+    assert argvs[2] == [
+        "colab",
+        "upload",
+        "-s",
+        "s1",
+        str(script),
+        "/content/trem_runs/s1/train.py",
+    ]
+    assert argvs[3] == ["colab", "exec", "-s", "s1"]
+    assert "--seed" in seq.launcher and "'7'" in seq.launcher
+    assert "/content/trem_runs/s1/out" in seq.launcher
+
+
+def test_cpu_has_no_device_flag(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    seq = colab.build_run_steps(spec(), "cpu", script=script, seed=1, session="s")
+    assert seq.steps[0].argv == ["colab", "new", "-s", "s"]
+
+
+def test_tpu_uses_versioned_flag(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    seq = colab.build_run_steps(spec(accelerator="tpu"), "tpu", script=script, seed=1, session="s")
+    assert seq.steps[0].argv == ["colab", "new", "-s", "s", "--tpu", "v6e1"]
+
+
+def test_unknown_placeholder_rejected(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    s = job.validate({"run_cmd": "python train.py --seed {seed} --lr {lr}"})
+    with pytest.raises(AdapterError, match="placeholder"):
+        colab.build_run_steps(s, "cpu", script=script, seed=1, session="s")
+
+
+def test_collect_steps_download_each_artifact(tmp_path):
+    steps = colab.build_collect_steps("s1", "/content/trem_runs/s1", ["a.bin"], tmp_path)
+    assert steps[0].argv == [
+        "colab",
+        "download",
+        "-s",
+        "s1",
+        "/content/trem_runs/s1/a.bin",
+        str(tmp_path / "a.bin"),
+    ]
+    assert steps[-1].argv[:3] == ["colab", "log", "-s"]
+
+
+def test_stop_step(tmp_path):
+    assert colab.build_stop_step("s1").argv == ["colab", "stop", "-s", "s1"]
+
+
+def test_probe_missing_binary(monkeypatch):
+    monkeypatch.setenv("TREM_COLAB_BIN", "colab-missing-xyz")
+    result = colab.probe()
+    assert result["available"] is False
+
+
+def test_probe_success(monkeypatch):
+    monkeypatch.setenv("TREM_COLAB_BIN", "colab")
+    monkeypatch.setattr(colab, "find_binary", lambda _: "/bin/colab")
+
+    def fake_run(argv, **kw):
+        if argv[-1] == "version":
+            return subprocess.CompletedProcess(argv, 0, stdout="1.2.3\n", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="[]\n", stderr="")
+
+    monkeypatch.setattr(colab.subprocess, "run", fake_run)
+    result = colab.probe()
+    assert result == {"available": True, "version": "1.2.3"}

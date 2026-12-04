@@ -1,0 +1,117 @@
+"""Colab adapter: orchestrate google-colab-cli via subprocess."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from trem.adapters.base import AdapterError, extra_args, find_binary
+
+REMOTE_BASE = "/content/trem_runs"
+GPU_FLAG = {"t4": "T4", "l4": "L4", "g4": "G4", "a100": "A100", "h100": "H100"}
+TPU_VERSION = "v6e1"
+
+
+@dataclass(frozen=True)
+class Step:
+    argv: list[str]
+    stdin: str | None = None
+
+
+@dataclass(frozen=True)
+class RunSequence:
+    session: str
+    remote_dir: str
+    steps: list[Step] = field(default_factory=list)
+    launcher: str = ""
+
+
+def _base() -> list[str]:
+    binary = os.environ.get("TREM_COLAB_BIN", "colab")
+    return [binary] + extra_args("TREM_COLAB_ARGS")
+
+
+def launcher_for(remote_script: str, argv: list[str]) -> str:
+    rendered = ", ".join(repr(a) for a in argv)
+    return (
+        "import runpy\n"
+        "import sys\n"
+        f"sys.argv = [{rendered}]\n"
+        f'runpy.run_path({remote_script!r}, run_name="__main__")\n'
+    )
+
+
+def build_run_steps(
+    spec, machine: str, *, script: str | Path, seed: int, session: str
+) -> RunSequence:
+    """Provision, install, upload and execute. Pure: no subprocess here."""
+    remote_dir = f"{REMOTE_BASE}/{session}"
+    script_name = Path(script).name
+    remote_script = f"{remote_dir}/{script_name}"
+    remote_out = f"{remote_dir}/out"
+    try:
+        rendered = spec.run_cmd.format(seed=seed, out=remote_out)
+    except KeyError as exc:
+        raise AdapterError(f"run_cmd has unknown placeholder {exc}; use {{seed}} and {{out}}")
+    tokens = shlex.split(rendered)
+    if tokens and "python" in Path(tokens[0]).name:
+        tokens = tokens[1:]
+    launcher = launcher_for(remote_script, [script_name, *tokens])
+
+    steps = [Step(_base() + ["new", "-s", session, *device_flags(machine)])]
+    if spec.deps:
+        steps.append(Step(_base() + ["install", "-s", session, "-r", spec.deps]))
+    steps.append(Step(_base() + ["upload", "-s", session, str(script), remote_script]))
+    steps.append(Step(_base() + ["exec", "-s", session], stdin=launcher))
+    return RunSequence(session=session, remote_dir=remote_dir, steps=steps, launcher=launcher)
+
+
+def build_collect_steps(
+    session: str, remote_dir: str, artifacts: list[str], local_dir: str | Path
+) -> list[Step]:
+    """Download artifacts and export the session log. Pure."""
+    local = Path(local_dir)
+    steps = [
+        Step(_base() + ["download", "-s", session, f"{remote_dir}/{name}", str(local / name)])
+        for name in artifacts
+    ]
+    steps.append(Step(_base() + ["log", "-s", session, "-o", str(local / "session_log.md")]))
+    return steps
+
+
+def build_stop_step(session: str) -> Step:
+    return Step(_base() + ["stop", "-s", session])
+
+
+def device_flags(machine: str) -> list[str]:
+    if machine == "cpu":
+        return []
+    if machine == "tpu":
+        return ["--tpu", TPU_VERSION]
+    try:
+        return ["--gpu", GPU_FLAG[machine]]
+    except KeyError:
+        raise AdapterError(f"unknown machine for colab: {machine}")
+
+
+def probe() -> dict:
+    """Check the colab CLI without side effects. Never raises."""
+    binary = os.environ.get("TREM_COLAB_BIN", "colab")
+    if find_binary(binary) is None:
+        return {"available": False, "reason": f"binary not found: {binary}"}
+    try:
+        version = subprocess.run([binary, "version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"available": False, "reason": f"colab version failed: {exc}"}
+    if version.returncode != 0:
+        return {"available": False, "reason": version.stderr.strip()[-500:]}
+    try:
+        sessions = subprocess.run([binary, "sessions"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"available": False, "reason": f"colab sessions failed: {exc}"}
+    if sessions.returncode != 0:
+        return {"available": False, "reason": sessions.stderr.strip()[-500:]}
+    return {"available": True, "version": version.stdout.strip()[-100:]}

@@ -6,10 +6,41 @@ Dispatch training scripts to Kaggle and Colab from a versioned CLI.
 
 ## Install
 
+Use the tool without cloning:
+
+```sh
+uv tool install google-colab-cli
+uvx --from git+https://github.com/matheusvir/trem.git trem doctor
+```
+
+From source:
+
 ```sh
 uv sync
 uv run trem doctor
 ```
+
+## Agent protocol
+
+```sh
+trem doctor                        # runners and auth first
+trem analyze train.py --draft job.yaml
+# confirm job.yaml, then
+trem plan --config job.yaml
+trem run --config job.yaml --script train.py --seed 7 --yes
+trem status <run-id>
+trem fetch <run-id> --config job.yaml
+```
+
+Rules: the `job.yaml` manifest always wins over the `analyze` guess;
+`run` never executes without `--yes`; jobs over 12h are refused until
+session chaining exists; artifacts and `manifest.json` land in
+`runs/<run-id>/`.
+
+Environment: `TREM_COLAB_BIN` and `TREM_KAGGLE_BIN` override the CLI
+binaries, `TREM_COLAB_ARGS` adds global flags (example:
+`--auth adc -c ~/.colab-cli-oauth-config.json`), `KAGGLE_CONFIG_DIR`
+relocates `kaggle.json`. Secrets stay in those files, never in the repo.
 
 ## Test
 

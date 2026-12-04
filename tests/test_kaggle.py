@@ -1,0 +1,111 @@
+import json
+
+import pytest
+
+from trem import job
+from trem.adapters import kaggle
+from trem.adapters.base import AdapterError
+
+
+def spec(**kw):
+    base = {"run_cmd": "python train.py --seed {seed} --out {out}"}
+    return job.validate({**base, **kw})
+
+
+def test_bundle_is_pushable(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    bundle = kaggle.build_kernel_dir(
+        spec(accelerator="gpu-t4", vram_gb=12),
+        "t4",
+        script=script,
+        seed=7,
+        session="s1",
+        kernel_dir=tmp_path / "kernel",
+        username="user1",
+    )
+    assert bundle["slug"] == "trem-s1"
+    assert bundle["ref"] == "user1/trem-s1"
+    metadata = json.loads((tmp_path / "kernel" / "kernel-metadata.json").read_text())
+    assert metadata["code_file"] == "trem_main.py"
+    assert metadata["kernel_type"] == "script"
+    assert metadata["enable_gpu"] is True
+    assert metadata["enable_internet"] is False
+    assert (tmp_path / "kernel" / "train.py").exists()
+    main = (tmp_path / "kernel" / "trem_main.py").read_text()
+    assert "'7'" in main and "/kaggle/working" in main
+
+
+def test_bundle_cpu_no_gpu_no_internet(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    kaggle.build_kernel_dir(
+        spec(), "cpu", script=script, seed=1, session="s", kernel_dir=tmp_path / "k", username=None
+    )
+    metadata = json.loads((tmp_path / "k" / "kernel-metadata.json").read_text())
+    assert metadata["enable_gpu"] is False
+    assert metadata["id"] == "trem-s"
+
+
+def test_bundle_copies_deps_and_enables_internet(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    (tmp_path / "requirements.txt").write_text("torch\n")
+    s = spec(deps="requirements.txt")
+    import os
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        kaggle.build_kernel_dir(
+            s, "cpu", script=script, seed=1, session="s", kernel_dir=tmp_path / "k", username="u"
+        )
+    finally:
+        os.chdir(cwd)
+    assert (tmp_path / "k" / "requirements.txt").exists()
+    metadata = json.loads((tmp_path / "k" / "kernel-metadata.json").read_text())
+    assert metadata["enable_internet"] is True
+
+
+def test_bundle_missing_script_rejected(tmp_path):
+    with pytest.raises(AdapterError, match="script not found"):
+        kaggle.build_kernel_dir(
+            spec(),
+            "cpu",
+            script=tmp_path / "nope.py",
+            seed=1,
+            session="s",
+            kernel_dir=tmp_path / "k",
+            username="u",
+        )
+
+
+def test_probe_reads_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "kaggle.json").write_text('{"username": "user1", "key": "secret"}')
+    monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
+    assert kaggle.probe() == {"available": True, "username": "user1"}
+
+
+def test_probe_missing_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
+    result = kaggle.probe()
+    assert result["available"] is False
+
+
+def test_probe_missing_binary(monkeypatch):
+    monkeypatch.setattr(kaggle, "find_binary", lambda _: None)
+    assert kaggle.probe()["available"] is False
+
+
+def test_finished_keywords():
+    assert kaggle.finished("KernelWorkerStatus: COMPLETE")
+    assert kaggle.finished("error")
+    assert not kaggle.finished("running")
+
+
+def test_push_uses_kernels_push(tmp_path):
+    calls = []
+    kaggle.push(tmp_path, runner=lambda argv, stdin=None: calls.append(argv))
+    assert calls == [[kaggle._base()[0], "kernels", "push", "-p", str(tmp_path)]]

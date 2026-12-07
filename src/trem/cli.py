@@ -10,6 +10,7 @@ from trem import job as job_mod
 from trem import ledger as ledger_mod
 from trem import manifest as manifest_mod
 from trem import policy as policy_mod
+from trem import skill as skill_mod
 from trem.adapters import base as base_mod
 from trem.adapters import colab as colab_mod
 from trem.adapters import kaggle as kaggle_mod
@@ -43,6 +44,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = job_sub.add_parser("init", help="Write a job.yaml skeleton.")
     p_init.add_argument("path", nargs="?", default="job.yaml")
     p_init.set_defaults(func=cmd_job_init)
+
+    p_skill = sub.add_parser("skill", help="Manage the agent skill.")
+    skill_sub = p_skill.add_subparsers(dest="skill_command", required=True)
+    p_install = skill_sub.add_parser("install", help="Install the skill into user scope.")
+    p_install.add_argument("--from", dest="source", default=skill_mod.DEFAULT_SOURCE)
+    p_install.add_argument("--dest", default=None)
+    p_install.set_defaults(func=cmd_skill_install)
 
     p_run = sub.add_parser("run", help="Execute a job on a provider.")
     p_run.add_argument("--config", required=True, help="Job spec file.")
@@ -129,6 +137,16 @@ def cmd_job_init(argv: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     print(f"skeleton written to {argv.path}")
+    return 0
+
+
+def cmd_skill_install(argv: argparse.Namespace) -> int:
+    try:
+        installed = skill_mod.install(argv.source, argv.dest)
+    except skill_mod.SkillError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"skill installed to {installed}")
     return 0
 
 

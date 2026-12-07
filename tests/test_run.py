@@ -238,3 +238,16 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
 def test_missing_config(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["run"])
+
+
+def test_skill_install(tmp_path, monkeypatch, capsys):
+    import trem.cli as cli_mod
+
+    def fake_clone(source, tmp):
+        from pathlib import Path as _Path
+
+        (_Path(tmp) / "trem").mkdir(parents=True)
+        (_Path(tmp) / "trem" / "SKILL.md").write_text("# trem\n")
+
+    monkeypatch.setattr(cli_mod.skill_mod, "install", lambda s, d: tmp_path / "SKILL.md")
+    assert main(["skill", "install"]) == 0

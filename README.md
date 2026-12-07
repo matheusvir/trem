@@ -42,6 +42,10 @@ binaries, `TREM_COLAB_ARGS` adds global flags (example:
 `--auth adc -c ~/.colab-cli-oauth-config.json`), `KAGGLE_CONFIG_DIR`
 relocates `kaggle.json`. Secrets stay in those files, never in the repo.
 
+The agent skill lives in a separate repo and installs with
+`trem skill install` (copies `trem/SKILL.md` to the opencode skills
+directory).
+
 ## Test
 
 ```sh

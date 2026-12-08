@@ -93,7 +93,7 @@ Expected: `kaggle: ok`. The check calls the API, so a stale
 `~/.kaggle/kaggle.json` shadows the login — move it aside if the
 doctor reports rejected credentials.
 
-Expected: `kaggle: ok (<username>)`. Then run a single-file CPU job:
+Expected: `kaggle: ok`. Then run a single-file CPU job:
 
 ```sh
 trem run --config job.yaml --script train.py --seed 7 --yes --provider kaggle
@@ -103,3 +103,5 @@ trem run --config job.yaml --script train.py --seed 7 --yes --provider kaggle
 downloads `/kaggle/working` into the run directory and writes
 `manifest.json`. Interrupting with Ctrl-C leaves the run marked
 `running`; collect it later with `trem fetch <run-id> --config job.yaml`.
+Note: unlike Colab, Kaggle outputs land flat in the run directory,
+without subdirectory structure.

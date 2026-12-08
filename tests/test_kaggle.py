@@ -34,9 +34,12 @@ def test_bundle_is_pushable(tmp_path):
     assert (tmp_path / "kernel" / "train.py").exists()
     main = (tmp_path / "kernel" / "trem_main.py").read_text()
     assert "'7'" in main and "/kaggle/working" in main
+    assert "sys.argv = ['train.py', '--seed', '7', '--out', '/kaggle/working']" in main
+    assert "_trem_ns = runpy.run_path" in main
 
 
-def test_bundle_cpu_no_gpu_no_internet(tmp_path):
+def test_bundle_cpu_no_gpu_no_internet(tmp_path, monkeypatch):
+    monkeypatch.setattr(kaggle, "oauth_username", lambda: None)
     script = tmp_path / "train.py"
     script.write_text("print('hi')\n")
     kaggle.build_kernel_dir(
@@ -45,6 +48,28 @@ def test_bundle_cpu_no_gpu_no_internet(tmp_path):
     metadata = json.loads((tmp_path / "k" / "kernel-metadata.json").read_text())
     assert metadata["enable_gpu"] is False
     assert metadata["id"] == "trem-s"
+
+
+def test_bundle_owner_from_oauth_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "credentials.json").write_text('{"username": "user2"}')
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    bundle = kaggle.build_kernel_dir(
+        spec(), "cpu", script=script, seed=1, session="s", kernel_dir=tmp_path / "k", username=None
+    )
+    assert bundle["ref"] == "user2/trem-s"
+
+
+def test_bundle_owner_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("TREM_KAGGLE_USER", "user3")
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    bundle = kaggle.build_kernel_dir(
+        spec(), "cpu", script=script, seed=1, session="s", kernel_dir=tmp_path / "k", username=None
+    )
+    assert bundle["ref"] == "user3/trem-s"
 
 
 def test_bundle_copies_deps_and_enables_internet(tmp_path):

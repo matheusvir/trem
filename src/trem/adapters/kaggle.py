@@ -26,6 +26,18 @@ def _config_dir() -> Path:
     return Path.home() / ".kaggle"
 
 
+def oauth_username() -> str | None:
+    """Owner for kernel ids, from the CLI's own OAuth cache. Never logs secrets."""
+    if override := os.environ.get("TREM_KAGGLE_USER"):
+        return override
+    try:
+        cached = json.loads((_config_dir() / "credentials.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    username = cached.get("username")
+    return username or None
+
+
 def _has_local_creds() -> bool:
     if os.environ.get("KAGGLE_API_TOKEN"):
         return True
@@ -82,7 +94,8 @@ def main_for(script_name: str, argv: list[str], deps: bool) -> str:
         )
     rendered = ", ".join([repr(script_name), *(repr(a) for a in argv)])
     lines.append(f"sys.argv = [{rendered}]")
-    lines.append(f'runpy.run_path("{script_name}", run_name="__main__")')
+    # Assign: a bare runpy call would make IPython echo the whole namespace.
+    lines.append(f'_trem_ns = runpy.run_path("{script_name}", run_name="__main__")')
     return "\n".join(lines) + "\n"
 
 
@@ -109,8 +122,12 @@ def build_kernel_dir(
     tokens = shlex.split(rendered)
     if tokens and "python" in Path(tokens[0]).name:
         tokens = tokens[1:]
+    if tokens and Path(tokens[0]).name == script.name:
+        tokens = tokens[1:]
 
     slug = slug_for(session)
+    owner = username if username is not None else oauth_username()
+    ref = f"{owner}/{slug}" if owner else slug
     target = Path(kernel_dir)
     target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(script, target / script.name)
@@ -121,7 +138,7 @@ def build_kernel_dir(
         shutil.copy2(deps, target / "requirements.txt")
     (target / MAIN_FILE).write_text(main_for(script.name, tokens, bool(spec.deps)))
     metadata = {
-        "id": f"{username}/{slug}" if username else slug,
+        "id": ref,
         "title": slug,
         "code_file": MAIN_FILE,
         "language": "python",
@@ -134,7 +151,7 @@ def build_kernel_dir(
         "competition_sources": [],
     }
     (target / METADATA_FILE).write_text(json.dumps(metadata, indent=2) + "\n")
-    return {"slug": slug, "dir": str(target), "ref": str(metadata["id"])}
+    return {"slug": slug, "dir": str(target), "ref": ref}
 
 
 def push(kernel_dir: str | Path, runner=None) -> None:

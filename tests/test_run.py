@@ -68,6 +68,7 @@ def test_run_needs_yes(tmp_path, capsys):
 def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
@@ -251,6 +252,7 @@ def test_run_refuses_when_provider_down(tmp_path, monkeypatch, capsys):
 def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
     fetched = []

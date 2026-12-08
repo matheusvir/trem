@@ -216,10 +216,8 @@ def _run_colab(argv, spec, placement, run) -> int:
         runs_dir, run.id, remote_ref=run.id, remote_dir=seq.remote_dir, status="running"
     )
     try:
-        for step in seq.steps:
-            base_mod.run_step(step.argv, step.stdin)
-        for step in colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir):
-            base_mod.run_step(step.argv, step.stdin)
+        _execute(seq.steps)
+        _execute(colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir))
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         if not argv.keep:
@@ -275,6 +273,17 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
     ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
     print(f"run {run.id} done in {run_dir} ({final.strip()[-80:]})")
     return 0
+
+
+def _execute(steps) -> None:
+    """Run provider steps with visible progress. Only idempotent steps retry."""
+    total = len(steps)
+    for i, step in enumerate(steps, 1):
+        print(f"[{i}/{total}] {step.desc or ' '.join(step.argv)}", flush=True)
+        if step.idempotent:
+            base_mod.run_with_retry(step.argv, step.stdin)
+        else:
+            base_mod.run_step(step.argv, step.stdin)
 
 
 def _best_effort_stop(session: str) -> None:

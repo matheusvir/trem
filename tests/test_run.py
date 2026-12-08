@@ -105,7 +105,7 @@ def test_run_failure_marks_failed(tmp_path, monkeypatch):
     config = project(tmp_path)
 
     def fake(argv, stdin=None):
-        if argv[1] == "exec":
+        if argv[1] == "exec" and stdin and "runpy" in stdin:
             raise AdapterError("boom")
 
     monkeypatch.setattr(cli_mod.base_mod, "run_step", fake)

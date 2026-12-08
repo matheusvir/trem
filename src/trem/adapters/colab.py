@@ -19,6 +19,8 @@ TPU_VERSION = "v6e1"
 class Step:
     argv: list[str]
     stdin: str | None = None
+    desc: str = ""
+    idempotent: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,19 +63,38 @@ def build_run_steps(
         tokens = tokens[1:]
     launcher = launcher_for(remote_script, [script_name, *tokens])
 
-    steps = [Step(_base() + ["new", "-s", session, *device_flags(machine)])]
+    steps = [
+        Step(
+            _base() + ["new", "-s", session, *device_flags(machine)],
+            desc="provision session",
+        )
+    ]
     # The contents API does not create intermediate directories, so make
     # the run directory first over stdin execution.
     steps.append(
         Step(
             _base() + ["exec", "-s", session],
             stdin=f"import os\nos.makedirs({remote_dir!r}, exist_ok=True)\n",
+            desc="make remote dir",
+            idempotent=True,
         )
     )
     if spec.deps:
-        steps.append(Step(_base() + ["install", "-s", session, "-r", spec.deps]))
-    steps.append(Step(_base() + ["upload", "-s", session, str(script), remote_script]))
-    steps.append(Step(_base() + ["exec", "-s", session], stdin=launcher))
+        steps.append(
+            Step(
+                _base() + ["install", "-s", session, "-r", spec.deps],
+                desc="install deps",
+                idempotent=True,
+            )
+        )
+    steps.append(
+        Step(
+            _base() + ["upload", "-s", session, str(script), remote_script],
+            desc="upload script",
+            idempotent=True,
+        )
+    )
+    steps.append(Step(_base() + ["exec", "-s", session], stdin=launcher, desc="execute script"))
     return RunSequence(session=session, remote_dir=remote_dir, steps=steps, launcher=launcher)
 
 
@@ -83,15 +104,25 @@ def build_collect_steps(
     """Download artifacts and export the session log. Pure."""
     local = Path(local_dir)
     steps = [
-        Step(_base() + ["download", "-s", session, f"{remote_dir}/{name}", str(local / name)])
+        Step(
+            _base() + ["download", "-s", session, f"{remote_dir}/{name}", str(local / name)],
+            desc=f"download {name}",
+            idempotent=True,
+        )
         for name in artifacts
     ]
-    steps.append(Step(_base() + ["log", "-s", session, "-o", str(local / "session_log.md")]))
+    steps.append(
+        Step(
+            _base() + ["log", "-s", session, "-o", str(local / "session_log.md")],
+            desc="export log",
+            idempotent=True,
+        )
+    )
     return steps
 
 
 def build_stop_step(session: str) -> Step:
-    return Step(_base() + ["stop", "-s", session])
+    return Step(_base() + ["stop", "-s", session], desc="stop session")
 
 
 def device_flags(machine: str) -> list[str]:

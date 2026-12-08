@@ -40,6 +40,14 @@ def test_gpu_sequence_is_exact(tmp_path):
         "/content/trem_runs/s1/train.py",
     ]
     assert argvs[4] == ["colab", "exec", "-s", "s1"]
+    assert [s.desc for s in seq.steps] == [
+        "provision session",
+        "make remote dir",
+        "install deps",
+        "upload script",
+        "execute script",
+    ]
+    assert [s.idempotent for s in seq.steps] == [False, True, True, True, False]
     assert "--seed" in seq.launcher and "'7'" in seq.launcher
     assert "/content/trem_runs/s1/out" in seq.launcher
 

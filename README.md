@@ -82,10 +82,10 @@ then `trem fetch <run-id>` later.
 
 ## Kaggle smoke test
 
-Requires `~/.kaggle/kaggle.json` with username and key (phone-verified
-account for GPU). Check first:
+Authenticate once (OAuth, browser flow):
 
 ```sh
+kaggle auth login
 trem doctor
 ```
 

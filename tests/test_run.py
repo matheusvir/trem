@@ -67,9 +67,7 @@ def test_run_needs_yes(tmp_path, capsys):
 
 def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
-    monkeypatch.setattr(
-        cli_mod.kaggle_mod, "probe", lambda: {"available": True, "username": "user1"}
-    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
@@ -96,7 +94,7 @@ def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     run_id = next(p for p in runs.iterdir() if p.is_dir()).name
     run = ledger.load(runs, run_id)
     assert run.status == "done"
-    assert run.remote_ref == f"user1/trem-{run_id}"
+    assert run.remote_ref == f"trem-{run_id}"
     assert (runs / run_id / "kernel" / "kernel-metadata.json").exists()
 
 
@@ -252,9 +250,7 @@ def test_run_refuses_when_provider_down(tmp_path, monkeypatch, capsys):
 
 def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
-    monkeypatch.setattr(
-        cli_mod.kaggle_mod, "probe", lambda: {"available": True, "username": "user1"}
-    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
     fetched = []
@@ -284,7 +280,7 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
         main(["fetch", run_id, "--config", str(config), "--out", str(out), "--runs-dir", str(runs)])
         == 0
     )
-    assert fetched[-1] == (f"user1/trem-{run_id}", str(out))
+    assert fetched[-1] == (f"trem-{run_id}", str(out))
     assert main(["status", "nope", "--runs-dir", str(tmp_path)]) == 1
 
 

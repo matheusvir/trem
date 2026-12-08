@@ -19,28 +19,32 @@ def _base() -> list[str]:
     return [binary] + extra_args("TREM_KAGGLE_ARGS")
 
 
-def config_path() -> Path:
-    override = os.environ.get("KAGGLE_CONFIG_DIR")
-    base = Path(override).expanduser() if override else Path.home() / ".kaggle"
-    return base / "kaggle.json"
-
-
-def probe() -> dict:
-    """Check the kaggle CLI and credentials. Never raises, never logs secrets."""
+def probe(_run=None) -> dict:
+    """Check the kaggle CLI and OAuth login. Never raises, never logs secrets."""
     binary = os.environ.get("TREM_KAGGLE_BIN", "kaggle")
     if find_binary(binary) is None:
         return {"available": False, "reason": f"binary not found: {binary}"}
-    path = config_path()
+    check = _run or _auth_check
     try:
-        credentials = json.loads(path.read_text())
-    except OSError:
-        return {"available": False, "reason": f"credentials not found: {path}"}
-    except json.JSONDecodeError as exc:
-        return {"available": False, "reason": f"credentials unreadable: {path} ({exc})"}
-    username = credentials.get("username")
-    if not username or not credentials.get("key"):
-        return {"available": False, "reason": f"credentials incomplete: {path}"}
-    return {"available": True, "username": username}
+        logged_in = check()
+    except OSError as exc:
+        return {"available": False, "reason": f"auth check failed: {exc}"}
+    if not logged_in:
+        return {"available": False, "reason": "not logged in (run `kaggle auth login`)"}
+    return {"available": True}
+
+
+def _auth_check() -> bool:
+    try:
+        result = subprocess.run(
+            _base() + ["auth", "print-access-token"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 def slug_for(session: str) -> str:

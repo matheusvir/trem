@@ -80,18 +80,16 @@ def test_bundle_missing_script_rejected(tmp_path):
         )
 
 
-def test_probe_reads_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
-    (tmp_path / "kaggle.json").write_text('{"username": "user1", "key": "secret"}')
+def test_probe_logged_in(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
-    assert kaggle.probe() == {"available": True, "username": "user1"}
+    assert kaggle.probe(_run=lambda: True) == {"available": True}
 
 
-def test_probe_missing_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
+def test_probe_logged_out(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
-    result = kaggle.probe()
+    result = kaggle.probe(_run=lambda: False)
     assert result["available"] is False
+    assert "kaggle auth login" in result["reason"]
 
 
 def test_probe_missing_binary(monkeypatch):

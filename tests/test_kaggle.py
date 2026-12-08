@@ -73,10 +73,12 @@ def test_bundle_owner_from_env(tmp_path, monkeypatch):
     assert bundle["ref"] == "user3/trem-s"
 
 
-def test_bundle_copies_deps_and_enables_internet(tmp_path):
+def test_bundle_embeds_deps_and_enables_internet(tmp_path):
     script = tmp_path / "train.py"
     script.write_text("print('hi')\n")
-    (tmp_path / "requirements.txt").write_text("torch\n")
+    (tmp_path / "requirements.txt").write_text(
+        "# comment\ntorch>=2\n\n--extra-index-url https://x\njoblib  # inline\n"
+    )
     s = spec(deps="requirements.txt")
     import os
 
@@ -88,9 +90,18 @@ def test_bundle_copies_deps_and_enables_internet(tmp_path):
         )
     finally:
         os.chdir(cwd)
-    assert (tmp_path / "k" / "requirements.txt").exists()
+    assert not (tmp_path / "k" / "requirements.txt").exists()
+    main = (tmp_path / "k" / "trem_main.py").read_text()
+    assert "\"-q\", 'torch>=2', 'joblib'" in main
+    assert "extra-index" not in main
     metadata = json.loads((tmp_path / "k" / "kernel-metadata.json").read_text())
     assert metadata["enable_internet"] is True
+
+
+def test_pip_specs_skips_comments_and_options(tmp_path):
+    reqs = tmp_path / "requirements.txt"
+    reqs.write_text("# c\nnumpy==1.26  # pinned\n\n-r other.txt\n")
+    assert kaggle._pip_specs(reqs) == ["numpy==1.26"]
 
 
 def test_bundle_missing_script_rejected(tmp_path):

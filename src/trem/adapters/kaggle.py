@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -86,12 +85,25 @@ def slug_for(session: str) -> str:
     return f"trem-{session}".lower()
 
 
-def main_for(script_name: str, script_text: str, argv: list[str], deps: bool) -> str:
+def _pip_specs(deps: str | Path) -> list[str]:
+    """Requirement strings, without relying on any remote file layout."""
+    specs = []
+    for line in Path(deps).read_text().splitlines():
+        line = line.split(" #", 1)[0].strip()
+        if not line or line.startswith(("#", "-")):
+            continue
+        specs.append(line)
+    return specs
+
+
+def main_for(script_name: str, script_text: str, argv: list[str], reqs: list[str]) -> str:
     """Self-contained launcher: the script travels inside, exec'd as __main__."""
     lines = ["import subprocess", "import sys"]
-    if deps:
+    if reqs:
+        rendered_reqs = ", ".join([repr(r) for r in reqs])
         lines.append(
-            'subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"])'
+            'subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", '
+            f"{rendered_reqs}])"
         )
     rendered = ", ".join([repr(script_name), *(repr(a) for a in argv)])
     lines.append(f"sys.argv = [{rendered}]")
@@ -132,14 +144,13 @@ def build_kernel_dir(
     ref = f"{owner}/{slug}" if owner else slug
     target = Path(kernel_dir)
     target.mkdir(parents=True, exist_ok=True)
+    reqs: list[str] = []
     if spec.deps:
         deps = Path(spec.deps)
         if not deps.is_file():
             raise AdapterError(f"deps not found: {deps}")
-        shutil.copy2(deps, target / "requirements.txt")
-    (target / MAIN_FILE).write_text(
-        main_for(script.name, script.read_text(), tokens, bool(spec.deps))
-    )
+        reqs = _pip_specs(deps)
+    (target / MAIN_FILE).write_text(main_for(script.name, script.read_text(), tokens, reqs))
     metadata = {
         "id": ref,
         "title": slug,

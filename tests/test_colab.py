@@ -50,6 +50,9 @@ def test_gpu_sequence_is_exact(tmp_path):
     assert [s.idempotent for s in seq.steps] == [False, True, True, True, False]
     assert "--seed" in seq.launcher and "'7'" in seq.launcher
     assert "/content/trem_runs/s1/out" in seq.launcher
+    assert "sys.argv = ['train.py', '--seed', '7', '--out', '/content/trem_runs/s1/out']" in (
+        seq.launcher
+    )
 
 
 def test_cpu_has_no_device_flag(tmp_path):

@@ -61,6 +61,8 @@ def build_run_steps(
     tokens = shlex.split(rendered)
     if tokens and "python" in Path(tokens[0]).name:
         tokens = tokens[1:]
+    if tokens and Path(tokens[0]).name == script_name:
+        tokens = tokens[1:]
     launcher = launcher_for(remote_script, [script_name, *tokens])
 
     steps = [

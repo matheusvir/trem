@@ -91,7 +91,8 @@ def cmd_doctor(argv: argparse.Namespace) -> int:
             print(f"colab: unavailable ({colab_state.get('reason')})")
         kaggle_state = state["kaggle"]
         if kaggle_state.get("available"):
-            print(f"kaggle: ok ({kaggle_state.get('username')})")
+            who = kaggle_state.get("username")
+            print(f"kaggle: ok ({who})" if who else "kaggle: ok")
         else:
             print(f"kaggle: unavailable ({kaggle_state.get('reason')})")
     return 0

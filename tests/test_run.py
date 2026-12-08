@@ -172,6 +172,59 @@ def test_status_and_fetch(tmp_path, monkeypatch, capsys):
     assert (out / "manifest.json").exists()
 
 
+def test_ensure_local_dirs_creates_nested(tmp_path):
+    from trem.cli import _ensure_local_dirs
+
+    _ensure_local_dirs(tmp_path / "run", ["out/weights.bin", "metrics.json"])
+    assert (tmp_path / "run" / "out").is_dir()
+
+
+def test_fetch_colab_download_needs_dirs_ready(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+
+    def writing_fake(argv, stdin=None):
+        if argv[1] == "download":
+            from pathlib import Path as _Path
+
+            _Path(argv[-1]).write_text("{}")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", writing_fake)
+    main(
+        [
+            "run",
+            "--config",
+            str(config),
+            "--script",
+            str(tmp_path / "train.py"),
+            "--seed",
+            "7",
+            "--yes",
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    out = tmp_path / "fresh"
+    assert (
+        main(
+            [
+                "fetch",
+                run_id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    assert (out / "metrics.json").exists()
+
+
 def test_run_refuses_when_provider_down(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         cli_mod.colab_mod, "probe", lambda: {"available": False, "reason": "no auth"}

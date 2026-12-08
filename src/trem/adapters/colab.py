@@ -42,7 +42,8 @@ def launcher_for(remote_script: str, argv: list[str]) -> str:
         "import runpy\n"
         "import sys\n"
         f"sys.argv = [{rendered}]\n"
-        f'runpy.run_path({remote_script!r}, run_name="__main__")\n'
+        # Assign: a bare runpy call would make IPython echo the whole namespace.
+        f'_trem_ns = runpy.run_path({remote_script!r}, run_name="__main__")\n'
     )
 
 

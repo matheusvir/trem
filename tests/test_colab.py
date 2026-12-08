@@ -53,6 +53,7 @@ def test_gpu_sequence_is_exact(tmp_path):
     assert "sys.argv = ['train.py', '--seed', '7', '--out', '/content/trem_runs/s1/out']" in (
         seq.launcher
     )
+    assert "_trem_ns = runpy.run_path" in seq.launcher
 
 
 def test_cpu_has_no_device_flag(tmp_path):

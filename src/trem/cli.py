@@ -217,7 +217,9 @@ def _run_colab(argv, spec, placement, run) -> int:
     )
     try:
         _execute(seq.steps)
-        _execute(colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir))
+        collect = colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir)
+        _ensure_local_dirs(run_dir, spec.artifacts)
+        _execute(collect)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         if not argv.keep:
@@ -261,6 +263,7 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
     try:
         kaggle_mod.push(kernel_dir)
         final = kaggle_mod.wait(bundle["ref"])
+        _ensure_local_dirs(run_dir, spec.artifacts)
         kaggle_mod.fetch(bundle["ref"], run_dir)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
@@ -284,6 +287,16 @@ def _execute(steps) -> None:
             base_mod.run_with_retry(step.argv, step.stdin)
         else:
             base_mod.run_step(step.argv, step.stdin)
+
+
+def _ensure_local_dirs(base_dir, artifacts) -> None:
+    """Create the run dir and every artifact parent before downloading."""
+    from pathlib import Path as _Path
+
+    base = _Path(base_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    for name in artifacts:
+        (base / name).parent.mkdir(parents=True, exist_ok=True)
 
 
 def _best_effort_stop(session: str) -> None:
@@ -324,6 +337,7 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
             return 1
         out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
         try:
+            _ensure_local_dirs(out, spec.artifacts)
             kaggle_mod.fetch(run.remote_ref, out)
         except AdapterError as exc:
             print(str(exc), file=sys.stderr)
@@ -336,10 +350,11 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
         return 1
     out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
     try:
-        for step in colab_mod.build_collect_steps(
+        collect = colab_mod.build_collect_steps(
             run.remote_ref or run.id, run.remote_dir, spec.artifacts, out
-        ):
-            base_mod.run_step(step.argv, step.stdin)
+        )
+        _ensure_local_dirs(out, spec.artifacts)
+        _execute(collect)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         return 1

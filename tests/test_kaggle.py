@@ -82,14 +82,21 @@ def test_bundle_missing_script_rejected(tmp_path):
 
 def test_probe_logged_in(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
-    assert kaggle.probe(_run=lambda: True) == {"available": True}
+    assert kaggle.probe(_local=lambda: True, _live=lambda: True) == {"available": True}
 
 
-def test_probe_logged_out(monkeypatch):
+def test_probe_no_local_creds(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
-    result = kaggle.probe(_run=lambda: False)
+    result = kaggle.probe(_local=lambda: False, _live=lambda: True)
     assert result["available"] is False
     assert "kaggle auth login" in result["reason"]
+
+
+def test_probe_rejected_by_api(monkeypatch):
+    monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
+    result = kaggle.probe(_local=lambda: True, _live=lambda: False)
+    assert result["available"] is False
+    assert "rejected" in result["reason"]
 
 
 def test_probe_missing_binary(monkeypatch):

@@ -19,28 +19,51 @@ def _base() -> list[str]:
     return [binary] + extra_args("TREM_KAGGLE_ARGS")
 
 
-def probe(_run=None) -> dict:
-    """Check the kaggle CLI and OAuth login. Never raises, never logs secrets."""
+def _config_dir() -> Path:
+    override = os.environ.get("KAGGLE_CONFIG_DIR")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".kaggle"
+
+
+def _has_local_creds() -> bool:
+    if os.environ.get("KAGGLE_API_TOKEN"):
+        return True
+    base = _config_dir()
+    return any(
+        (base / name).exists() for name in ("access_token", "credentials.json", "kaggle.json")
+    )
+
+
+def probe(_local=None, _live=None) -> dict:
+    """Check kaggle auth end to end. Never raises, never logs secrets."""
     binary = os.environ.get("TREM_KAGGLE_BIN", "kaggle")
     if find_binary(binary) is None:
         return {"available": False, "reason": f"binary not found: {binary}"}
-    check = _run or _auth_check
-    try:
-        logged_in = check()
-    except OSError as exc:
-        return {"available": False, "reason": f"auth check failed: {exc}"}
-    if not logged_in:
+    has_creds = (_local or _has_local_creds)()
+    if not has_creds:
         return {"available": False, "reason": "not logged in (run `kaggle auth login`)"}
+    live = _live or _live_quota
+    try:
+        ok = live()
+    except OSError as exc:
+        return {"available": False, "reason": f"quota check failed: {exc}"}
+    if not ok:
+        return {
+            "available": False,
+            "reason": "kaggle API rejected credentials (run `kaggle auth login`; "
+            "a stale kaggle.json shadows the login, move it aside)",
+        }
     return {"available": True}
 
 
-def _auth_check() -> bool:
+def _live_quota() -> bool:
     try:
         result = subprocess.run(
-            _base() + ["auth", "print-access-token"],
+            _base() + ["quota"],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

@@ -89,6 +89,10 @@ kaggle auth login
 trem doctor
 ```
 
+Expected: `kaggle: ok`. The check calls the API, so a stale
+`~/.kaggle/kaggle.json` shadows the login — move it aside if the
+doctor reports rejected credentials.
+
 Expected: `kaggle: ok (<username>)`. Then run a single-file CPU job:
 
 ```sh

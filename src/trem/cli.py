@@ -274,6 +274,10 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
         print("interrupted; run stays marked running, fetch it later", file=sys.stderr)
         return 130
     manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=spec.artifacts)
+    if not kaggle_mod.succeeded(final):
+        print(f"kernel failed remotely: {final.strip()[-200:]}", file=sys.stderr)
+        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        return 1
     ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
     print(f"run {run.id} done in {run_dir} ({final.strip()[-80:]})")
     return 0

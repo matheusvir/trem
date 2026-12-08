@@ -99,6 +99,39 @@ def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     assert (runs / run_id / "kernel" / "kernel-metadata.json").exists()
 
 
+def test_run_marks_kernel_error_failed(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "KernelWorkerStatus.ERROR")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 1
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    run = ledger.load(runs, run_id)
+    assert run.status == "failed"
+    assert (runs / run_id / "manifest.json").exists()
+
+
 def test_run_failure_marks_failed(tmp_path, monkeypatch):
     colab_up(monkeypatch)
     config = project(tmp_path)

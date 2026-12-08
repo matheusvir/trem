@@ -31,11 +31,12 @@ def test_bundle_is_pushable(tmp_path):
     assert metadata["kernel_type"] == "script"
     assert metadata["enable_gpu"] is True
     assert metadata["enable_internet"] is False
-    assert (tmp_path / "kernel" / "train.py").exists()
+    assert (tmp_path / "kernel" / "train.py").exists() is False
     main = (tmp_path / "kernel" / "trem_main.py").read_text()
     assert "'7'" in main and "/kaggle/working" in main
     assert "sys.argv = ['train.py', '--seed', '7', '--out', '/kaggle/working']" in main
-    assert "_trem_ns = runpy.run_path" in main
+    assert "print('hi')" in main
+    assert "_trem_ns = exec(compile(_trem_source" in main
 
 
 def test_bundle_cpu_no_gpu_no_internet(tmp_path, monkeypatch):
@@ -133,6 +134,12 @@ def test_finished_keywords():
     assert kaggle.finished("KernelWorkerStatus: COMPLETE")
     assert kaggle.finished("error")
     assert not kaggle.finished("running")
+
+
+def test_succeeded_needs_complete():
+    assert kaggle.succeeded('has status "KernelWorkerStatus.COMPLETE"')
+    assert not kaggle.succeeded('has status "KernelWorkerStatus.ERROR"')
+    assert not kaggle.succeeded("still running")
 
 
 def test_wait_polls_until_terminal():

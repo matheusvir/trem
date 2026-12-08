@@ -86,16 +86,18 @@ def slug_for(session: str) -> str:
     return f"trem-{session}".lower()
 
 
-def main_for(script_name: str, argv: list[str], deps: bool) -> str:
-    lines = ["import runpy", "import subprocess", "import sys"]
+def main_for(script_name: str, script_text: str, argv: list[str], deps: bool) -> str:
+    """Self-contained launcher: the script travels inside, exec'd as __main__."""
+    lines = ["import subprocess", "import sys"]
     if deps:
         lines.append(
             'subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"])'
         )
     rendered = ", ".join([repr(script_name), *(repr(a) for a in argv)])
     lines.append(f"sys.argv = [{rendered}]")
-    # Assign: a bare runpy call would make IPython echo the whole namespace.
-    lines.append(f'_trem_ns = runpy.run_path("{script_name}", run_name="__main__")')
+    lines.append(f"_trem_source = {script_text!r}")
+    # Assign: a bare exec would make IPython echo the whole namespace.
+    lines.append('_trem_ns = exec(compile(_trem_source, "train.py", "exec"))')
     return "\n".join(lines) + "\n"
 
 
@@ -130,13 +132,14 @@ def build_kernel_dir(
     ref = f"{owner}/{slug}" if owner else slug
     target = Path(kernel_dir)
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(script, target / script.name)
     if spec.deps:
         deps = Path(spec.deps)
         if not deps.is_file():
             raise AdapterError(f"deps not found: {deps}")
         shutil.copy2(deps, target / "requirements.txt")
-    (target / MAIN_FILE).write_text(main_for(script.name, tokens, bool(spec.deps)))
+    (target / MAIN_FILE).write_text(
+        main_for(script.name, script.read_text(), tokens, bool(spec.deps))
+    )
     metadata = {
         "id": ref,
         "title": slug,
@@ -191,6 +194,11 @@ def fetch(ref: str, out_dir: str | Path, runner=None) -> None:
 def finished(stdout: str) -> bool:
     lowered = stdout.lower()
     return any(word in lowered for word in ("complete", "error", "failed", "cancelled"))
+
+
+def succeeded(stdout: str) -> bool:
+    """Terminal output counts as success only when it says complete."""
+    return "complete" in stdout.lower()
 
 
 def wait(ref: str, *, interval: int = 60, _poll=None, _sleep=None) -> str:

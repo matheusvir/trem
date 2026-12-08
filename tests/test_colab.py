@@ -28,8 +28,10 @@ def test_gpu_sequence_is_exact(tmp_path):
     assert seq.remote_dir == "/content/trem_runs/s1"
     argvs = [step.argv for step in seq.steps]
     assert argvs[0] == ["colab", "new", "-s", "s1", "--gpu", "T4"]
-    assert argvs[1] == ["colab", "install", "-s", "s1", "-r", "requirements.txt"]
-    assert argvs[2] == [
+    assert argvs[1] == ["colab", "exec", "-s", "s1"]
+    assert "makedirs" in (seq.steps[1].stdin or "")
+    assert argvs[2] == ["colab", "install", "-s", "s1", "-r", "requirements.txt"]
+    assert argvs[3] == [
         "colab",
         "upload",
         "-s",
@@ -37,7 +39,7 @@ def test_gpu_sequence_is_exact(tmp_path):
         str(script),
         "/content/trem_runs/s1/train.py",
     ]
-    assert argvs[3] == ["colab", "exec", "-s", "s1"]
+    assert argvs[4] == ["colab", "exec", "-s", "s1"]
     assert "--seed" in seq.launcher and "'7'" in seq.launcher
     assert "/content/trem_runs/s1/out" in seq.launcher
 

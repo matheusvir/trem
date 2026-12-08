@@ -62,6 +62,14 @@ def build_run_steps(
     launcher = launcher_for(remote_script, [script_name, *tokens])
 
     steps = [Step(_base() + ["new", "-s", session, *device_flags(machine)])]
+    # The contents API does not create intermediate directories, so make
+    # the run directory first over stdin execution.
+    steps.append(
+        Step(
+            _base() + ["exec", "-s", session],
+            stdin=f"import os\nos.makedirs({remote_dir!r}, exist_ok=True)\n",
+        )
+    )
     if spec.deps:
         steps.append(Step(_base() + ["install", "-s", session, "-r", spec.deps]))
     steps.append(Step(_base() + ["upload", "-s", session, str(script), remote_script]))

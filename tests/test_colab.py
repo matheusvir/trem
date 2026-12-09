@@ -113,3 +113,18 @@ def test_probe_success(monkeypatch):
     monkeypatch.setattr(colab.subprocess, "run", fake_run)
     result = colab.probe()
     assert result == {"available": True, "version": "1.2.3"}
+
+
+def test_quota_parses_balance(monkeypatch):
+    monkeypatch.setattr(colab, "find_binary", lambda _: "/bin/colab")
+    out = "Current balance: 10.23 compute units\nUsage rate: 0.00/hr\nActive assignments: 0\n"
+    assert colab.quota(_run=lambda: out) == {
+        "available": True,
+        "balance_cu": 10.23,
+        "rate_cu_per_h": 0.0,
+    }
+
+
+def test_quota_rejects_garbage(monkeypatch):
+    monkeypatch.setattr(colab, "find_binary", lambda _: "/bin/colab")
+    assert colab.quota(_run=lambda: "nothing useful here")["available"] is False

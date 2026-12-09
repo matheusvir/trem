@@ -67,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--runs-dir", default="runs")
     p_status.set_defaults(func=cmd_status)
 
+    p_quota = sub.add_parser("quota", help="Show provider quotas.")
+    p_quota.add_argument("--json", action="store_true")
+    p_quota.set_defaults(func=cmd_quota)
+
     p_fetch = sub.add_parser("fetch", help="Download artifacts of a run.")
     p_fetch.add_argument("run_id")
     p_fetch.add_argument("--config", required=True, help="Job spec file.")
@@ -309,6 +313,26 @@ def _best_effort_stop(session: str) -> None:
         base_mod.run_step(colab_mod.build_stop_step(session).argv)
     except AdapterError:
         pass
+
+
+def cmd_quota(argv: argparse.Namespace) -> int:
+    colab = colab_mod.quota()
+    kaggle = kaggle_mod.quota()
+    if argv.json:
+        import json
+
+        print(json.dumps({"colab": colab, "kaggle": kaggle}, indent=2))
+        return 0
+    if colab.get("available"):
+        print(f"colab: balance {colab['balance_cu']} CU, rate {colab['rate_cu_per_h']}/h")
+    else:
+        print(f"colab: unavailable ({colab.get('reason')})")
+    if kaggle.get("available"):
+        for name, res in kaggle["resources"].items():
+            print(f"kaggle {name}: {res['remaining']} remaining of {res['total']}")
+    else:
+        print(f"kaggle: unavailable ({kaggle.get('reason')})")
+    return 0
 
 
 def cmd_status(argv: argparse.Namespace) -> int:

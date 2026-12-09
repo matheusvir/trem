@@ -157,3 +157,38 @@ def probe() -> dict:
     if sessions.returncode != 0:
         return {"available": False, "reason": sessions.stderr.strip()[-500:]}
     return {"available": True, "version": version.stdout.strip()[-100:]}
+
+
+def quota(_run=None) -> dict:
+    """Compute-unit balance and usage rate. Never raises."""
+    import re
+
+    binary = os.environ.get("TREM_COLAB_BIN", "colab")
+    if find_binary(binary) is None:
+        return {"available": False, "reason": f"binary not found: {binary}"}
+    run = _run or _usage
+    try:
+        out = run()
+    except OSError as exc:
+        return {"available": False, "reason": str(exc)}
+    if out is None:
+        return {"available": False, "reason": "quota check failed"}
+    balance = re.search(r"Current balance:\s*([0-9.]+)", out)
+    rate = re.search(r"Usage rate:\s*([0-9.]+)", out)
+    if not balance:
+        return {"available": False, "reason": "unrecognized usage output"}
+    return {
+        "available": True,
+        "balance_cu": float(balance.group(1)),
+        "rate_cu_per_h": float(rate.group(1)) if rate else 0.0,
+    }
+
+
+def _usage() -> str | None:
+    try:
+        result = subprocess.run(_base() + ["usage"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout

@@ -81,6 +81,47 @@ def _live_quota() -> bool:
     return result.returncode == 0
 
 
+def quota(_run=None) -> dict:
+    """GPU/TPU hours per resource. Never raises."""
+    binary = os.environ.get("TREM_KAGGLE_BIN", "kaggle")
+    if find_binary(binary) is None:
+        return {"available": False, "reason": f"binary not found: {binary}"}
+    run = _run or _quota_table
+    try:
+        out = run()
+    except OSError as exc:
+        return {"available": False, "reason": str(exc)}
+    if out is None:
+        return {"available": False, "reason": "quota check failed"}
+    resources: dict[str, dict[str, str]] = {}
+    for line in out.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 4 and parts[0] != "resource":
+            resources[parts[0]] = {
+                "used": parts[1],
+                "remaining": parts[2],
+                "total": parts[3],
+            }
+    if not resources:
+        return {"available": False, "reason": "unrecognized quota output"}
+    return {"available": True, "resources": resources}
+
+
+def _quota_table() -> str | None:
+    try:
+        result = subprocess.run(
+            _base() + ["quota"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
 def slug_for(session: str) -> str:
     return f"trem-{session}".lower()
 

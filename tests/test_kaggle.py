@@ -165,3 +165,21 @@ def test_push_uses_kernels_push(tmp_path):
     calls = []
     kaggle.push(tmp_path, runner=lambda argv, stdin=None: calls.append(argv))
     assert calls == [[kaggle._base()[0], "kernels", "push", "-p", str(tmp_path)]]
+
+
+def test_quota_parses_table(monkeypatch):
+    monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
+    out = (
+        "resource  used   remaining  total   refreshAt\n"
+        "GPU       0.00h  30.00h     30.00h  2026-12-12T00:00:00Z\n"
+        "TPU       5.00h  15.00h     20.00h  2026-12-12T00:00:00Z\n"
+    )
+    result = kaggle.quota(_run=lambda: out)
+    assert result["available"] is True
+    assert result["resources"]["GPU"]["remaining"] == "30.00h"
+    assert result["resources"]["TPU"]["total"] == "20.00h"
+
+
+def test_quota_rejects_garbage(monkeypatch):
+    monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
+    assert kaggle.quota(_run=lambda: "oops")["available"] is False

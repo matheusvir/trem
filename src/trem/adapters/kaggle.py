@@ -96,12 +96,9 @@ def quota(_run=None) -> dict:
     resources: dict[str, dict[str, str]] = {}
     for line in out.splitlines()[1:]:
         parts = line.split()
-        if len(parts) >= 4 and parts[0] != "resource":
-            resources[parts[0]] = {
-                "used": parts[1],
-                "remaining": parts[2],
-                "total": parts[3],
-            }
+        if len(parts) < 4 or parts[0] == "resource" or set(parts[0]) == {"-"}:
+            continue
+        resources[parts[0]] = {"used": parts[1], "remaining": parts[2], "total": parts[3]}
     if not resources:
         return {"available": False, "reason": "unrecognized quota output"}
     return {"available": True, "resources": resources}

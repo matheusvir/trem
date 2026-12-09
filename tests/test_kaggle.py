@@ -171,6 +171,7 @@ def test_quota_parses_table(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
     out = (
         "resource  used   remaining  total   refreshAt\n"
+        "--------  -----  ---------  ------  ------------------\n"
         "GPU       0.00h  30.00h     30.00h  2026-12-12T00:00:00Z\n"
         "TPU       5.00h  15.00h     20.00h  2026-12-12T00:00:00Z\n"
     )

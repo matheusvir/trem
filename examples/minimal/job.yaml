@@ -1,0 +1,9 @@
+accelerator: none
+vram_gb: 0
+size: light
+deps: requirements.txt
+artifacts:
+  - out/model.joblib
+  - out/metrics.json
+provider_pref: [colab, kaggle]
+run_cmd: "python train.py --seed {seed} --out {out}"

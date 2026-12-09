@@ -1,13 +1,9 @@
-# trem
-
-**trem** (Portuguese for *train*, as in both the vehicle and the verb)
-carries your training to the cloud: point it at a Python script and get
-back the artifacts, from Kaggle or Colab hardware, without leaving the
-terminal. Short for Train Remote Execution Manager.
+# trem: run Python training scripts on Kaggle or Colab hardware, from your terminal
 
 Training on someone else's GPU usually means notebooks, browser tabs, and
 manual uploads. `trem` replaces that with versioned scripts and one
-command per step.
+command per step: it uploads the script, runs it on a fresh VM or kernel,
+waits, and brings back the artifacts with a manifest (seed, git sha, machine).
 
 ## Requirements
 

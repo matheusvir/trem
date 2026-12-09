@@ -4,6 +4,8 @@ Training on someone else's GPU usually means notebooks, browser tabs, and
 manual uploads. `trem` replaces that with versioned scripts and one
 command per step: it uploads the script, runs it on a fresh VM or kernel,
 waits, and brings back the artifacts with a manifest (seed, git sha, machine).
+Every step is one deterministic command with a clear exit code, so the loop
+can be driven by scripts — or piloted end to end by an AI agent.
 
 ## Requirements
 

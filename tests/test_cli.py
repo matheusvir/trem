@@ -25,6 +25,39 @@ def test_doctor_json(capsys, monkeypatch):
     assert json.loads(capsys.readouterr().out)["colab"] == {"available": True}
 
 
+def _corrupt_run(tmp_path):
+    runs = tmp_path / "runs"
+    run_dir = runs / "rid"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text("{not json")
+    return runs
+
+
+def test_status_corrupt_ledger_exits_1(capsys, tmp_path):
+    runs = _corrupt_run(tmp_path)
+    assert main(["status", "rid", "--runs-dir", str(runs)]) == 1
+    err = capsys.readouterr().err
+    assert "unknown run" in err
+    assert "Traceback" not in err
+
+
+def test_stop_corrupt_ledger_exits_1(capsys, tmp_path):
+    runs = _corrupt_run(tmp_path)
+    assert main(["stop", "rid", "--runs-dir", str(runs)]) == 1
+    err = capsys.readouterr().err
+    assert "unknown run" in err
+    assert "Traceback" not in err
+
+
+def test_fetch_corrupt_ledger_exits_1(capsys, tmp_path):
+    runs = _corrupt_run(tmp_path)
+    config = tmp_path / "job.yaml"
+    assert main(["fetch", "rid", "--config", str(config), "--runs-dir", str(runs)]) == 1
+    err = capsys.readouterr().err
+    assert "unknown run" in err
+    assert "Traceback" not in err
+
+
 def test_quota_reports_both_providers(capsys, monkeypatch):
     import trem.cli as cli_mod
 

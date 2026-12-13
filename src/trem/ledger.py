@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 STATUSES = ("queued", "running", "done", "failed")
+
+
+class CorruptRun(ValueError):
+    """run.json exists but cannot be decoded into a Run."""
 
 
 @dataclass
@@ -55,8 +60,11 @@ def create(
 
 
 def load(runs_dir: str | Path, run_id: str) -> Run:
-    raw = json.loads((_dir(runs_dir, run_id) / "run.json").read_text())
-    return Run(**raw)
+    try:
+        raw = json.loads((_dir(runs_dir, run_id) / "run.json").read_text())
+        return Run(**raw)
+    except (json.JSONDecodeError, TypeError, KeyError) as exc:
+        raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
 
 
 def update(runs_dir: str | Path, run_id: str, **fields) -> Run:
@@ -78,4 +86,7 @@ def _dir(runs_dir: str | Path, run_id: str) -> Path:
 def _write(runs_dir: str | Path, run: Run) -> None:
     path = _dir(runs_dir, run.id)
     path.mkdir(parents=True, exist_ok=True)
-    (path / "run.json").write_text(json.dumps(asdict(run), indent=2) + "\n")
+    target = path / "run.json"
+    tmp = path / f"run.json.tmp.{os.getpid()}"
+    tmp.write_text(json.dumps(asdict(run), indent=2) + "\n")
+    os.replace(tmp, target)

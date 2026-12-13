@@ -1,5 +1,5 @@
 import torch
-import torch.nn as nn
+from torch import nn
 
 model = nn.Linear(10, 2)
 model.to("cuda")

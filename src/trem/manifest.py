@@ -28,6 +28,7 @@ def _git_sha() -> str:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=30,

@@ -72,6 +72,7 @@ def _live_quota() -> bool:
     try:
         result = subprocess.run(
             _base() + ["quota"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=60,
@@ -108,6 +109,7 @@ def _quota_table() -> str | None:
     try:
         result = subprocess.run(
             _base() + ["quota"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=60,
@@ -220,6 +222,7 @@ def live_status(ref: str) -> str:
     try:
         result = subprocess.run(
             _base() + ["kernels", "status", ref],
+            check=False,
             capture_output=True,
             text=True,
             timeout=120,

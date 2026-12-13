@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,7 +62,11 @@ def create(
 
 def load(runs_dir: str | Path, run_id: str) -> Run:
     try:
-        raw = json.loads((_dir(runs_dir, run_id) / "run.json").read_text())
+        text = (_dir(runs_dir, run_id) / "run.json").read_text()
+    except UnicodeDecodeError as exc:
+        raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
+    try:
+        raw = json.loads(text)
         return Run(**raw)
     except (json.JSONDecodeError, TypeError, KeyError) as exc:
         raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
@@ -87,6 +92,15 @@ def _write(runs_dir: str | Path, run: Run) -> None:
     path = _dir(runs_dir, run.id)
     path.mkdir(parents=True, exist_ok=True)
     target = path / "run.json"
-    tmp = path / f"run.json.tmp.{os.getpid()}"
-    tmp.write_text(json.dumps(asdict(run), indent=2) + "\n")
-    os.replace(tmp, target)
+    data = json.dumps(asdict(run), indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=path, prefix="run.json.tmp.")
+    try:
+        with os.fdopen(fd, "w") as tmp:
+            tmp.write(data)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise

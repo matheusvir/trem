@@ -54,6 +54,72 @@ def test_run_collects_and_finishes(tmp_path, monkeypatch, capsys):
     assert any("session_log.md" in " ".join(a) for a in calls)
 
 
+def test_manifest_failure_does_not_abort_colab_run(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv) or None
+    )
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    assert any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    assert "manifest not written" in capsys.readouterr().err
+
+
+def test_create_failure_is_exit_2(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.ledger_mod, "create", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert "cannot create run" in capsys.readouterr().err
+    assert not runs.exists()
+
+
 def test_run_needs_yes(tmp_path, capsys):
     config = project(tmp_path)
     assert (

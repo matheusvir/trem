@@ -197,13 +197,17 @@ def cmd_run(argv: argparse.Namespace) -> int:
         return 1
     runs_dir = _Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
-    run = ledger_mod.create(
-        runs_dir,
-        spec_hash=spec_hash,
-        seed=argv.seed,
-        provider=placement.provider,
-        machine=placement.machine,
-    )
+    try:
+        run = ledger_mod.create(
+            runs_dir,
+            spec_hash=spec_hash,
+            seed=argv.seed,
+            provider=placement.provider,
+            machine=placement.machine,
+        )
+    except (OSError, RuntimeError) as exc:
+        print(f"cannot create run: {exc}", file=sys.stderr)
+        return 2
     if placement.provider == "kaggle":
         return _run_kaggle(argv, spec, placement, run, state)
     return _run_colab(argv, spec, placement, run)
@@ -213,7 +217,7 @@ def _safe_update(runs_dir, run_id, **fields) -> None:
     """Record ledger state; a corrupt/unwritable ledger must not kill a run."""
     try:
         ledger_mod.update(runs_dir, run_id, **fields)
-    except (ledger_mod.CorruptRun, OSError, ValueError) as exc:
+    except (ledger_mod.CorruptRun, OSError) as exc:
         print(f"warning: cannot record run outcome: {exc}", file=sys.stderr)
 
 
@@ -221,7 +225,7 @@ def _load_run_or(runs_dir, run_id, fallback):
     """Fresh ledger load for the manifest, falling back to the in-memory run."""
     try:
         return ledger_mod.load(runs_dir, run_id)
-    except (ledger_mod.CorruptRun, OSError):
+    except (ledger_mod.CorruptRun, OSError, ValueError):
         return fallback
 
 
@@ -262,7 +266,10 @@ def _run_colab(argv, spec, placement, run) -> int:
     # Manifest write and final stop are still interruptible: a Ctrl-C here must
     # not leave the VM running behind a traceback, and must not touch the ledger.
     try:
-        manifest_mod.write(run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=landed)
+        try:
+            manifest_mod.write(run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=landed)
+        except (OSError, ValueError) as exc:
+            print(f"warning: manifest not written: {exc}", file=sys.stderr)
         if not argv.keep:
             try:
                 base_mod.run_step(colab_mod.build_stop_step(run.id).argv)
@@ -311,7 +318,12 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
     except KeyboardInterrupt:
         print("interrupted; run stays marked running, fetch it later", file=sys.stderr)
         return 130
-    manifest_mod.write(run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=spec.artifacts)
+    try:
+        manifest_mod.write(
+            run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=spec.artifacts
+        )
+    except (OSError, ValueError) as exc:
+        print(f"warning: manifest not written: {exc}", file=sys.stderr)
     if not kaggle_mod.succeeded(final):
         print(f"kernel failed remotely: {final.strip()[-200:]}", file=sys.stderr)
         _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())

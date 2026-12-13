@@ -1,3 +1,5 @@
+import pytest
+
 from trem.cli import main
 
 
@@ -23,6 +25,27 @@ def test_doctor_json(capsys, monkeypatch):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     assert main(["doctor", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["colab"] == {"available": True}
+
+
+def test_safe_update_surfaces_invalid_status(tmp_path):
+    import trem.cli as cli_mod
+    from trem import ledger
+
+    run = ledger.create(tmp_path, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    with pytest.raises(ValueError):
+        cli_mod._safe_update(tmp_path, run.id, status="flying")
+
+
+def test_load_run_or_falls_back_on_non_utf8(tmp_path):
+    import trem.cli as cli_mod
+    from trem import ledger
+
+    runs = tmp_path / "runs"
+    run_dir = runs / "bad"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_bytes(b"\xff\xfe\x00")
+    fallback = ledger.Run(id="bad", spec_hash="x", seed=1, provider="colab", machine="cpu")
+    assert cli_mod._load_run_or(runs, "bad", fallback) is fallback
 
 
 def _corrupt_run(tmp_path):

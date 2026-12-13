@@ -274,6 +274,8 @@ def wait(
 
     poll = _poll or live_status
     sleep = _sleep or time.sleep
+    # A non-positive interval would never advance elapsed; keep the ceiling reachable.
+    interval = max(1, interval)
     elapsed = 0
     while True:
         out = poll(ref)

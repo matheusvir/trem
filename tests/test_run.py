@@ -139,7 +139,7 @@ def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
 
     def timeout(ref, **kw):
-        raise cli_mod.kaggle_mod.WaitTimeout("KernelWorkerStatus.RUNNING")
+        raise cli_mod.kaggle_mod.WaitTimeout("KernelWorkerStatus.RUNNING still queued")
 
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", timeout)
     runs = tmp_path / "runs"
@@ -168,6 +168,7 @@ def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "trem fetch" in err
     assert run_id in err
+    assert "last status: KernelWorkerStatus.RUNNING still queued" in err
 
 
 def test_run_failure_marks_failed(tmp_path, monkeypatch):

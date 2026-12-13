@@ -177,6 +177,20 @@ def test_wait_times_out_after_accumulated_intervals():
     assert isinstance(excinfo.value, TimeoutError)
 
 
+def test_wait_zero_interval_still_reaches_timeout():
+    polls = []
+    sleeps = []
+
+    def poll(ref):
+        polls.append(ref)
+        return "KernelWorkerStatus.RUNNING"
+
+    with pytest.raises(kaggle.WaitTimeout):
+        kaggle.wait("u/s", interval=0, timeout_s=30, _poll=poll, _sleep=sleeps.append)
+    assert len(polls) == 31
+    assert sleeps == [1] * 30
+
+
 def test_wait_terminal_does_not_sleep_past_it():
     seen = []
     polls = iter(

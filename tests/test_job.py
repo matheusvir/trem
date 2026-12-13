@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,24 @@ def test_load_full(tmp_path):
     spec = job.load(p)
     assert spec.accelerator == "gpu-t4"
     assert spec.effective_hours() == 1.5
+
+
+def test_load_resolves_relative_deps_against_config_dir(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "requirements.txt").write_text("torch\n")
+    config = project / "job.yaml"
+    config.write_text('deps: requirements.txt\nrun_cmd: "python train.py --seed {seed}"\n')
+    monkeypatch.chdir(tmp_path)
+    spec = job.load(config)
+    assert Path(spec.deps) == (project / "requirements.txt").resolve()
+
+
+def test_load_keeps_absolute_deps(tmp_path):
+    config = tmp_path / "job.yaml"
+    config.write_text(f'deps: {tmp_path / "abs.txt"}\nrun_cmd: "python train.py --seed {{seed}}"\n')
+    spec = job.load(config)
+    assert spec.deps == str(tmp_path / "abs.txt")
 
 
 def test_long_without_hours_needs_chain(tmp_path):

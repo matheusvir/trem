@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import posixpath
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -71,7 +71,12 @@ def load(path: str | Path) -> JobSpec:
     unknown = set(raw) - KNOWN_KEYS
     if unknown:
         raise JobError(f"unknown keys: {sorted(unknown)}")
-    return validate(dict(raw))
+    spec = validate(dict(raw))
+    if isinstance(spec.deps, str) and spec.deps:
+        deps = Path(spec.deps)
+        if not deps.is_absolute():
+            spec = replace(spec, deps=str(Path(path).resolve().parent / deps))
+    return spec
 
 
 def _escapes_run_dir(name: str) -> bool:

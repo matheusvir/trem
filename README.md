@@ -77,7 +77,7 @@ script. The manifest you confirm always wins over the `analyze` guess.
 
 ```yaml
 accelerator: none       # none | gpu-t4 | gpu-l4 | gpu-g4 | gpu-a100 | gpu-h100 | gpu-any | tpu
-size: light             # light (<12h) | medium (needs est_hours < 12h) | long (needs chaining)
+size: light             # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
 deps: requirements.txt  # installed on the runner, or null
 artifacts:              # remote paths to bring back
   - out/model.joblib

@@ -48,7 +48,8 @@ def plan(spec, availability: dict) -> Plan:
     """
     if spec.needs_chain():
         raise PolicyError(
-            "job reaches the 12h single-session limit; session chaining arrives in a later phase"
+            "job reaches the 12h single-session limit; set size: light or "
+            "est_hours < 12 (session chaining arrives in a later phase)"
         )
     failures: list[str] = []
     for provider in spec.provider_pref:

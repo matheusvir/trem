@@ -30,8 +30,8 @@ SKELETON = """\
 # trem job spec. analyze drafts it, a human confirms it.
 accelerator: none  # none | gpu-t4 | gpu-l4 | gpu-g4 | gpu-a100 | gpu-h100 | gpu-any | tpu
 vram_gb: 0
-size: light  # light (<12h) | medium (needs est_hours < 12h) | long (needs chaining)
-# est_hours: 6  # exact estimate; required when size is long
+size: light  # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
+# est_hours: 6  # exact estimate; medium needs est_hours < 12 to fit
 deps: requirements.txt  # or null
 artifacts:
   - metrics.json

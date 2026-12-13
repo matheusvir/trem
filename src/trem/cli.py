@@ -268,7 +268,7 @@ def _run_colab(argv, spec, placement, run) -> int:
     try:
         try:
             manifest_mod.write(run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=landed)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, TypeError) as exc:
             print(f"warning: manifest not written: {exc}", file=sys.stderr)
         if not argv.keep:
             try:
@@ -322,7 +322,7 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
         manifest_mod.write(
             run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=spec.artifacts
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         print(f"warning: manifest not written: {exc}", file=sys.stderr)
     if not kaggle_mod.succeeded(final):
         print(f"kernel failed remotely: {final.strip()[-200:]}", file=sys.stderr)

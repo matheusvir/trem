@@ -26,7 +26,7 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
   torch import still declares `accelerator: none`.
 - `run` never executes without `--yes`. Show the `plan` output and get
   confirmation first.
-- Jobs over 12h are refused until session chaining exists. Split the job
+- Jobs of 12h or more are refused until session chaining exists. Split the job
   or shrink `est_hours`.
 - Long monitoring loops belong in a background subagent (`status --follow`
   style polling pollutes the main session). Report back only the run id

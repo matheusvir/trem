@@ -177,6 +177,24 @@ def test_colon_status_form_still_parses():
     assert kaggle.succeeded(out) is True
 
 
+def test_lowercase_token_is_normalized():
+    out = "KernelWorkerStatus.complete"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
+
+
+def test_last_status_token_wins_over_stale_running():
+    out = "KernelWorkerStatus.RUNNING\nKernelWorkerStatus.COMPLETE\n"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
+
+
+def test_stale_complete_does_not_win_over_current_running():
+    out = "KernelWorkerStatus.COMPLETE\nKernelWorkerStatus.RUNNING\n"
+    assert kaggle.finished(out) is False
+    assert kaggle.succeeded(out) is False
+
+
 def test_wait_polls_until_terminal():
     seen = []
     polls = iter(

@@ -249,8 +249,8 @@ _STATUS_RE = re.compile(r"KernelWorkerStatus[.:]\s*(\w+)")
 
 
 def _status_token(stdout: str) -> str | None:
-    match = _STATUS_RE.search(stdout)
-    return match.group(1) if match else None
+    matches = _STATUS_RE.findall(stdout)
+    return matches[-1].upper() if matches else None
 
 
 def finished(stdout: str) -> bool:

@@ -26,7 +26,7 @@ def test_old_run_json_loads_with_env_defaults(tmp_path):
     )
     run = ledger.load(tmp_path, "old")
     assert run.git_sha == "unknown"
-    assert run.git_dirty is False
+    assert run.git_dirty is None
     assert run.tool_versions == {}
 
 

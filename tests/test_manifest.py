@@ -31,9 +31,9 @@ def test_manifest_writes_run_env_fields(tmp_path, monkeypatch):
     out = manifest.write(tmp_path / run.id, run=run, artifacts=[])
     data = json.loads(out.read_text())
     assert data["git_sha"] == "deadbeef"
+    assert data["git"] == "deadbeef"
     assert data["git_dirty"] is True
     assert data["tools"] == {"trem": "0.0.1", "colab": "1.2.3", "kaggle": "2.0.0"}
-    assert "git" not in data
 
 
 def test_manifest_write_never_shells_out(tmp_path, monkeypatch):
@@ -52,5 +52,5 @@ def test_capture_env_outside_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     env = manifest.capture_env(tmp_path)
     assert env["git_sha"] == "unknown"
-    assert env["git_dirty"] is False
+    assert env["git_dirty"] is None
     assert set(env["tool_versions"]) == {"trem", "colab", "kaggle"}

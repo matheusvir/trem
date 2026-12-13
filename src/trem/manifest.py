@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
 import trem
+from trem.adapters import colab as colab_mod
+from trem.adapters import kaggle as kaggle_mod
 
 
 def capture_env(script_dir: str | Path) -> dict:
     """Snapshot git and tool versions at dispatch time. Never raises.
 
-    Git is inspected in `script_dir` (the project being run), and dirty means the
-    whole repo has porcelain changes, untracked files included.
+    Git is inspected in `script_dir` (the project being run). git_dirty is
+    tri-state: True/False when verified, None when git could not be consulted
+    (not a repo, failure, timeout). Dirty means the whole repo has porcelain
+    changes, untracked files included.
     """
     cwd = Path(script_dir)
     return {
@@ -22,8 +25,8 @@ def capture_env(script_dir: str | Path) -> dict:
         "git_dirty": _git_dirty(cwd),
         "tool_versions": {
             "trem": getattr(trem, "__version__", "unknown"),
-            "colab": _first_line([_binary("TREM_COLAB_BIN", "colab"), "version"]),
-            "kaggle": _first_line([_binary("TREM_KAGGLE_BIN", "kaggle"), "--version"]),
+            "colab": _first_line(colab_mod._base() + ["version"]),
+            "kaggle": _first_line(kaggle_mod._base() + ["--version"]),
         },
     }
 
@@ -37,6 +40,8 @@ def write(run_dir: str | Path, *, run, artifacts: list[str]) -> Path:
         "machine": run.machine,
         "session": run.remote_ref,
         "artifacts": list(artifacts),
+        # Legacy key kept so older external readers of manifest["git"] work.
+        "git": run.git_sha,
         "git_sha": run.git_sha,
         "git_dirty": run.git_dirty,
         "tools": dict(run.tool_versions),
@@ -45,10 +50,6 @@ def write(run_dir: str | Path, *, run, artifacts: list[str]) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(manifest, indent=2) + "\n")
     return out
-
-
-def _binary(env_var: str, default: str) -> str:
-    return os.environ.get(env_var, default)
 
 
 def _run(argv: list[str], cwd: str | Path | None) -> subprocess.CompletedProcess | None:
@@ -67,10 +68,10 @@ def _git_sha(cwd: Path) -> str:
     return result.stdout.strip() or "unknown"
 
 
-def _git_dirty(cwd: Path) -> bool:
+def _git_dirty(cwd: Path) -> bool | None:
     result = _run(["git", "status", "--porcelain"], cwd)
     if result is None or result.returncode != 0:
-        return False
+        return None
     return bool(result.stdout.strip())
 
 

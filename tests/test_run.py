@@ -13,9 +13,7 @@ from trem.cli import main
 def _fast_tool_probe(monkeypatch):
     # The real colab/kaggle binaries can be slow to start; tool capture is
     # covered in test_manifest. Git capture stays real here.
-    monkeypatch.setattr(
-        cli_mod.manifest_mod, "_binary", lambda env_var, default: "trem-probe-missing"
-    )
+    monkeypatch.setattr(cli_mod.manifest_mod, "_first_line", lambda argv: "unknown")
 
 
 def colab_up(monkeypatch):

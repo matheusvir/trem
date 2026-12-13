@@ -24,7 +24,7 @@ class Run:
     submitted_at: str = ""
     finished_at: str = ""
     git_sha: str = "unknown"
-    git_dirty: bool = False
+    git_dirty: bool | None = None
     tool_versions: dict = field(default_factory=dict)
 
 
@@ -44,7 +44,7 @@ def create(
     provider: str,
     machine: str,
     git_sha: str = "unknown",
-    git_dirty: bool = False,
+    git_dirty: bool | None = None,
     tool_versions: dict | None = None,
 ) -> Run:
     run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)

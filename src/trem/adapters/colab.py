@@ -177,11 +177,12 @@ def quota(_run=None) -> dict:
     rate = re.search(r"Usage rate:\s*([0-9.]+)", out)
     if not balance:
         return {"available": False, "reason": "unrecognized usage output"}
-    return {
-        "available": True,
-        "balance_cu": float(balance.group(1)),
-        "rate_cu_per_h": float(rate.group(1)) if rate else 0.0,
-    }
+    try:
+        balance_cu = float(balance.group(1))
+        rate_cu = float(rate.group(1)) if rate else 0.0
+    except ValueError:
+        return {"available": False, "reason": "unrecognized usage output"}
+    return {"available": True, "balance_cu": balance_cu, "rate_cu_per_h": rate_cu}
 
 
 def _usage() -> str | None:

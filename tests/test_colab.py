@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -91,6 +92,16 @@ def test_collect_steps_download_each_artifact(tmp_path):
     assert steps[-1].argv[:3] == ["colab", "log", "-s"]
 
 
+def test_collect_steps_stay_under_run_dir(tmp_path):
+    s = spec(artifacts=["out/metrics.json", "metrics.json", "weights/"])
+    run_dir = tmp_path / "runs" / "r1"
+    steps = colab.build_collect_steps("s1", "/content/trem_runs/s1", s.artifacts, run_dir)
+    targets = [Path(step.argv[-1]) for step in steps]
+    assert len(targets) == len(s.artifacts) + 1
+    for target in targets:
+        assert target.resolve().is_relative_to(run_dir.resolve())
+
+
 def test_stop_step(tmp_path):
     assert colab.build_stop_step("s1").argv == ["colab", "stop", "-s", "s1"]
 
@@ -128,3 +139,15 @@ def test_quota_parses_balance(monkeypatch):
 def test_quota_rejects_garbage(monkeypatch):
     monkeypatch.setattr(colab, "find_binary", lambda _: "/bin/colab")
     assert colab.quota(_run=lambda: "nothing useful here")["available"] is False
+
+
+def test_quota_rejects_non_numeric_balance(monkeypatch):
+    monkeypatch.setattr(colab, "find_binary", lambda _: "/bin/colab")
+    result = colab.quota(_run=lambda: "Current balance: ...\nUsage rate: 0.00/hr\n")
+    assert result == {"available": False, "reason": "unrecognized usage output"}
+
+
+def test_quota_rejects_non_numeric_rate(monkeypatch):
+    monkeypatch.setattr(colab, "find_binary", lambda _: "/bin/colab")
+    result = colab.quota(_run=lambda: "Current balance: 10.23\nUsage rate: .../hr\n")
+    assert result == {"available": False, "reason": "unrecognized usage output"}

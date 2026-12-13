@@ -41,6 +41,7 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
   missing piece per member account). Never work around it.
 - Quota exhausted: switch provider via `provider_pref`, do not retry blindly.
 - Interrupted `run`: the ledger keeps `status=running`; collect later with
-  `trem fetch <run-id> --config job.yaml`.
+  `trem fetch <run-id> --config job.yaml`. If the Colab VM survived, stop it
+  with `trem stop <run-id>`.
 - Single-file limit: the training script plus `deps` install only. Extra
   project files are not uploaded; main outputs belong under `{out}`.

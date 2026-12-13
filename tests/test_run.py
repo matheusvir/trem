@@ -360,6 +360,79 @@ def test_partial_artifacts_still_finish(tmp_path, monkeypatch, capsys):
     assert "b.json" in capsys.readouterr().err
 
 
+def test_interrupt_stops_session(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+
+    def fake(argv, stdin=None):
+        calls.append(argv)
+        if argv[1] == "exec" and stdin and "runpy" in stdin:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fake)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 130
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "running"
+    assert any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    err = capsys.readouterr().err
+    assert f"colab stop -s {run_id}" in err
+    assert f"trem stop {run_id}" in err
+    assert "stopped" in err
+
+
+def test_interrupt_during_final_stop_leaves_running(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+
+    def fake(argv, stdin=None):
+        if argv[1] == "stop":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fake)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 130
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "running"
+    err = capsys.readouterr().err
+    assert f"colab stop -s {run_id}" in err
+    assert f"trem stop {run_id}" in err
+    assert "Traceback" not in err
+
+
 def test_fetch_zero_landed_exits_one_but_keeps_manifest(tmp_path, monkeypatch, capsys):
     colab_up(monkeypatch)
     config = project(tmp_path)
@@ -404,6 +477,114 @@ def test_fetch_zero_landed_exits_one_but_keeps_manifest(tmp_path, monkeypatch, c
     )
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["artifacts"] == []
+
+
+def test_interrupt_with_keep_skips_stop(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+
+    def fake(argv, stdin=None):
+        calls.append(argv)
+        if argv[1] == "exec" and stdin and "runpy" in stdin:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fake)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--keep",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 130
+    )
+    assert not any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+
+
+def test_stop_colab_run_issues_stop(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
+    runs = tmp_path / "runs"
+    main(
+        [
+            "run",
+            "--config",
+            str(config),
+            "--script",
+            str(tmp_path / "train.py"),
+            "--seed",
+            "7",
+            "--yes",
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    calls = []
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv))
+    assert main(["stop", run_id, "--runs-dir", str(runs)]) == 0
+    assert calls[-1] == ["colab", "stop", "-s", run_id]
+    assert ledger.load(runs, run_id).status == "done"
+
+
+def test_stop_colab_run_without_session(tmp_path, monkeypatch, capsys):
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    ledger.update(runs, run.id, status="running")
+    calls = []
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv))
+    assert main(["stop", run.id, "--runs-dir", str(runs)]) == 1
+    assert calls == []
+    assert "no session" in capsys.readouterr().err
+
+
+def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    runs = tmp_path / "runs"
+    main(
+        [
+            "run",
+            "--config",
+            str(config),
+            "--script",
+            str(tmp_path / "train.py"),
+            "--seed",
+            "7",
+            "--yes",
+            "--provider",
+            "kaggle",
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    calls = []
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv))
+    assert main(["stop", run_id, "--runs-dir", str(runs)]) == 0
+    assert calls == []
+    assert "kaggle" in capsys.readouterr().err.lower()
+
+
+def test_stop_unknown_run(tmp_path, capsys):
+    assert main(["stop", "nope", "--runs-dir", str(tmp_path / "runs")]) == 1
+    assert "unknown run" in capsys.readouterr().err
 
 
 def test_missing_config(tmp_path, capsys):

@@ -67,6 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--runs-dir", default="runs")
     p_status.set_defaults(func=cmd_status)
 
+    p_stop = sub.add_parser("stop", help="Stop a Colab session left running.")
+    p_stop.add_argument("run_id")
+    p_stop.add_argument("--runs-dir", default="runs")
+    p_stop.set_defaults(func=cmd_stop)
+
     p_quota = sub.add_parser("quota", help="Show provider quotas.")
     p_quota.add_argument("--json", action="store_true")
     p_quota.set_defaults(func=cmd_quota)
@@ -225,6 +230,8 @@ def _run_colab(argv, spec, placement, run) -> int:
         collect = colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir)
         _ensure_local_dirs(run_dir, spec.artifacts)
         landed = _collect(collect, spec.artifacts)
+    except KeyboardInterrupt:
+        return _interrupt_exit(run.id, keep=argv.keep)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         if not argv.keep:
@@ -237,15 +244,20 @@ def _run_colab(argv, spec, placement, run) -> int:
             f"'trem fetch {run.id} --config {argv.config}'.",
             file=sys.stderr,
         )
-    manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=landed)
-    if not argv.keep:
-        try:
-            base_mod.run_step(colab_mod.build_stop_step(run.id).argv)
-        except AdapterError as exc:
-            print(str(exc), file=sys.stderr)
-            ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
-            return 1
-    ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
+    # Manifest write and final stop are still interruptible: a Ctrl-C here must
+    # not leave the VM running behind a traceback, and must not touch the ledger.
+    try:
+        manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=landed)
+        if not argv.keep:
+            try:
+                base_mod.run_step(colab_mod.build_stop_step(run.id).argv)
+            except AdapterError as exc:
+                print(str(exc), file=sys.stderr)
+                ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+                return 1
+        ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
+    except KeyboardInterrupt:
+        return _interrupt_exit(run.id, keep=argv.keep)
     print(f"run {run.id} done in {run_dir}")
     return 0
 
@@ -341,11 +353,38 @@ def _ensure_local_dirs(base_dir, artifacts) -> None:
         (base / name).parent.mkdir(parents=True, exist_ok=True)
 
 
-def _best_effort_stop(session: str) -> None:
+def _best_effort_stop(session: str) -> bool:
+    """Try to stop a session. True when stopped, False when it may still run."""
     try:
         base_mod.run_step(colab_mod.build_stop_step(session).argv)
     except AdapterError:
-        pass
+        return False
+    except KeyboardInterrupt:
+        print(
+            f"stop interrupted; recover with 'colab stop -s {session}'.",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
+def _interrupt_exit(run_id: str, *, keep: bool) -> int:
+    """Report a Ctrl-C recovery path and return the interrupt exit code."""
+    stopped = False if keep else _best_effort_stop(run_id)
+    if stopped:
+        print(
+            f"interrupted; session {run_id} was stopped, artifacts were not "
+            f"collected. Confirm with 'colab stop -s {run_id}' or recover with "
+            f"'trem stop {run_id}'.",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"interrupted; session {run_id} left running. Stop it with "
+            f"'colab stop -s {run_id}' or 'trem stop {run_id}'.",
+            file=sys.stderr,
+        )
+    return 130
 
 
 def cmd_quota(argv: argparse.Namespace) -> int:
@@ -420,6 +459,30 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
     if spec.artifacts and not landed:
         return 1
     print(f"artifacts in {out}")
+    return 0
+
+
+def cmd_stop(argv: argparse.Namespace) -> int:
+    try:
+        run = ledger_mod.load(argv.runs_dir, argv.run_id)
+    except (OSError, TypeError, KeyError) as exc:
+        print(f"unknown run: {argv.run_id} ({exc})", file=sys.stderr)
+        return 1
+    if run.provider == "kaggle":
+        print(
+            "kaggle: a pushed kernel cannot be recalled; nothing to stop.",
+            file=sys.stderr,
+        )
+        return 0
+    if not run.remote_ref:
+        print("run has no session recorded; nothing to stop", file=sys.stderr)
+        return 1
+    try:
+        base_mod.run_step(colab_mod.build_stop_step(run.remote_ref).argv)
+    except AdapterError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"session {run.remote_ref} stopped")
     return 0
 
 

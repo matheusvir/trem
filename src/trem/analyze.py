@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 GPU_MODULES = {"torch", "jax", "tensorflow", "transformers", "diffusers", "triton"}
-GPU_TOKENS = {".cuda(", '.to("cuda"', ".to('cuda'", "cuda:"}
 CPU_MODULES = {"sklearn", "lightgbm", "xgboost", "treys", "pyeval7", "eval7"}
 
 
@@ -29,9 +28,6 @@ def analyze_script(path: str | Path) -> Analysis:
     imported = _top_level_imports(tree)
     gpu = sorted(imported & GPU_MODULES)
     cpu = sorted(imported & CPU_MODULES)
-    lowered = text.lower()
-    if any(tok in lowered for tok in ("cuda", "gpu")):
-        gpu = sorted(set(gpu) | {"cuda-token"})
     if not gpu and not cpu:
         return Analysis(kind="cpu", confidence="low", reasons=["no framework markers"])
     if gpu and not cpu:

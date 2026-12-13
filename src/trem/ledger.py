@@ -41,17 +41,27 @@ def create(
     provider: str,
     machine: str,
 ) -> Run:
-    run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
-    run = Run(
-        id=run_id,
-        spec_hash=spec_hash,
-        seed=seed,
-        provider=provider,
-        machine=machine,
-        submitted_at=_now(),
-    )
-    _write(runs_dir, run)
-    return run
+    base = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-")
+    for attempt in range(10):
+        run_id = base + secrets.token_hex(4)
+        if attempt:
+            run_id += f"-{attempt}"
+        # mkdir(exist_ok=False) is the atomic allocation; exists()-then-mkdir races.
+        try:
+            _dir(runs_dir, run_id).mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            continue
+        run = Run(
+            id=run_id,
+            spec_hash=spec_hash,
+            seed=seed,
+            provider=provider,
+            machine=machine,
+            submitted_at=_now(),
+        )
+        _write(runs_dir, run)
+        return run
+    raise RuntimeError(f"could not allocate a unique run id after 10 attempts under {runs_dir}")
 
 
 def load(runs_dir: str | Path, run_id: str) -> Run:

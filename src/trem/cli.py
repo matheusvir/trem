@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_skill = sub.add_parser("skill", help="Manage the agent skill.")
     skill_sub = p_skill.add_subparsers(dest="skill_command", required=True)
     p_install = skill_sub.add_parser("install", help="Install the skill into user scope.")
-    p_install.add_argument("--from", dest="source", default=skill_mod.DEFAULT_SOURCE)
+    p_install.add_argument("--from", dest="source", default=None)
     p_install.add_argument("--dest", default=None)
     p_install.set_defaults(func=cmd_skill_install)
 

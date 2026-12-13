@@ -179,8 +179,9 @@ them will not merge, even if green:
   recorded in `runs/<id>/` with a manifest (seed, spec hash, git sha).
 - **Retry only what is idempotent.** Setup steps (mkdir, upload, install)
   may retry; the main execution runs exactly once per `run`.
-- **Never execute fetched content.** `trem skill install` downloads a
-  Markdown file; nothing the tool downloads from the network is executed.
+- **Never execute fetched content.** The default `trem skill install` uses
+  the Markdown file vendored in the package, offline. `--from <url>` is an
+  explicit opt-in download, and downloaded content is never executed.
   Training scripts are the user's own code, run where the user pointed.
 
 For a leaked secret or a security concern, do not open a public issue —

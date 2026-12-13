@@ -122,7 +122,9 @@ session chaining exists.
 trem skill install
 ```
 
-Copies the agent skill to your opencode skills directory.
+Copies the agent skill to your opencode skills directory, using the copy
+vendored in the package. Pass `--from <url>` to install a custom skill
+instead.
 
 ## Development
 

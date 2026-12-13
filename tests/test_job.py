@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from trem import job
@@ -48,6 +50,18 @@ def test_invalid_rejected(tmp_path, body):
     p.write_text(body)
     with pytest.raises(job.JobError):
         job.load(p)
+
+
+@pytest.mark.parametrize("name", ["metrics.json", "out/metrics.json", "weights/", "a/../b"])
+def test_artifacts_inside_run_dir_accepted(name):
+    spec = job.validate({"artifacts": [name], "run_cmd": "python train.py --seed {seed}"})
+    assert spec.artifacts == [name]
+
+
+@pytest.mark.parametrize("name", ["../../x", "/abs/path", "a/../../b", ".."])
+def test_artifacts_escaping_run_dir_rejected(name):
+    with pytest.raises(job.JobError, match=re.escape(name)):
+        job.validate({"artifacts": [name], "run_cmd": "python train.py --seed {seed}"})
 
 
 def test_skeleton_refuses_overwrite(tmp_path):

@@ -110,6 +110,8 @@ session chaining exists.
 ## Limits
 
 - Single-file scripts; dependencies come from `deps` only.
+- Artifacts must be relative paths inside the run directory.
+
 - Kaggle outputs land flat in the run directory.
 - Credentials stay local (`~/.kaggle`, `~/.colab-cli-oauth-config.json`),
   never in the repo.

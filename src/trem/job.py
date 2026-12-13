@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -73,6 +74,14 @@ def load(path: str | Path) -> JobSpec:
     return validate(dict(raw))
 
 
+def _escapes_run_dir(name: str) -> bool:
+    """True when an artifact path is absolute or normalizes outside its base."""
+    if PurePosixPath(name).is_absolute():
+        return True
+    normalized = posixpath.normpath(name)
+    return normalized == ".." or normalized.startswith("../")
+
+
 def validate(raw: dict) -> JobSpec:
     accelerator = raw.get("accelerator", "none")
     if accelerator not in ACCELERATORS:
@@ -103,6 +112,9 @@ def validate(raw: dict) -> JobSpec:
     artifacts = raw.get("artifacts", [])
     if not isinstance(artifacts, list) or not all(isinstance(a, str) for a in artifacts):
         raise JobError("artifacts must be a list of strings")
+    for name in artifacts:
+        if _escapes_run_dir(name):
+            raise JobError(f"artifact must be a relative path inside the run dir: {name!r}")
 
     provider_pref = raw.get("provider_pref", list(DEFAULT_PROVIDER_PREF))
     if not isinstance(provider_pref, list) or not provider_pref:

@@ -141,23 +141,53 @@ def test_probe_missing_binary(monkeypatch):
     assert kaggle.probe()["available"] is False
 
 
-def test_finished_keywords():
-    assert kaggle.finished("KernelWorkerStatus: COMPLETE")
-    assert kaggle.finished("error")
-    assert not kaggle.finished("running")
+def test_complete_token_is_terminal_success():
+    out = 'Kernel has status "KernelWorkerStatus.COMPLETE"'
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
 
 
-def test_succeeded_needs_complete():
-    assert kaggle.succeeded('has status "KernelWorkerStatus.COMPLETE"')
-    assert not kaggle.succeeded('has status "KernelWorkerStatus.ERROR"')
-    assert not kaggle.succeeded("still running")
+def test_error_token_wins_over_completed_elsewhere():
+    out = "KernelWorkerStatus.ERROR\nNote: pip install completed\n"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is False
+
+
+def test_running_with_error_warning_is_not_terminal():
+    out = "KernelWorkerStatus.RUNNING\nwarning: error in a log line\n"
+    assert kaggle.finished(out) is False
+    assert kaggle.succeeded(out) is False
+
+
+def test_cancelled_token_is_terminal_but_not_success():
+    out = "KernelWorkerStatus.CANCELLED\n"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is False
+
+
+def test_missing_token_is_not_terminal():
+    out = "still running, no status line yet\n"
+    assert kaggle.finished(out) is False
+    assert kaggle.succeeded(out) is False
+
+
+def test_colon_status_form_still_parses():
+    out = "KernelWorkerStatus: COMPLETE"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
 
 
 def test_wait_polls_until_terminal():
     seen = []
-    polls = iter(["running", "running", "COMPLETE"])
+    polls = iter(
+        [
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.COMPLETE",
+        ]
+    )
     out = kaggle.wait("u/s", _poll=lambda ref: next(polls), _sleep=seen.append, interval=60)
-    assert out == "COMPLETE"
+    assert out == "KernelWorkerStatus.COMPLETE"
     assert seen == [60, 60]
 
 

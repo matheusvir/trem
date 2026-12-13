@@ -148,13 +148,17 @@ def probe() -> dict:
     if find_binary(binary) is None:
         return {"available": False, "reason": f"binary not found: {binary}"}
     try:
-        version = subprocess.run([binary, "version"], capture_output=True, text=True, timeout=60)
+        version = subprocess.run(
+            [binary, "version"], check=False, capture_output=True, text=True, timeout=60
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"available": False, "reason": f"colab version failed: {exc}"}
     if version.returncode != 0:
         return {"available": False, "reason": version.stderr.strip()[-500:]}
     try:
-        sessions = subprocess.run([binary, "sessions"], capture_output=True, text=True, timeout=60)
+        sessions = subprocess.run(
+            [binary, "sessions"], check=False, capture_output=True, text=True, timeout=60
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"available": False, "reason": f"colab sessions failed: {exc}"}
     if sessions.returncode != 0:
@@ -190,7 +194,9 @@ def quota(_run=None) -> dict:
 
 def _usage() -> str | None:
     try:
-        result = subprocess.run(_base() + ["usage"], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            _base() + ["usage"], check=False, capture_output=True, text=True, timeout=60
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:

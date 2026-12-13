@@ -16,8 +16,7 @@ def project(tmp_path):
     (tmp_path / "train.py").write_text("print('hi')\n")
     config = tmp_path / "job.yaml"
     config.write_text(
-        'accelerator: none\nartifacts: ["metrics.json"]\n'
-        'run_cmd: "python train.py --seed {seed}"\n'
+        'accelerator: none\nartifacts: ["metrics.json"]\nrun_cmd: "python train.py --seed {seed}"\n'
     )
     return config
 

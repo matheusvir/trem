@@ -3,8 +3,29 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
+
+import trem
+
+
+def capture_env(script_dir: str | Path) -> dict:
+    """Snapshot git and tool versions at dispatch time. Never raises.
+
+    Git is inspected in `script_dir` (the project being run), and dirty means the
+    whole repo has porcelain changes, untracked files included.
+    """
+    cwd = Path(script_dir)
+    return {
+        "git_sha": _git_sha(cwd),
+        "git_dirty": _git_dirty(cwd),
+        "tool_versions": {
+            "trem": getattr(trem, "__version__", "unknown"),
+            "colab": _first_line([_binary("TREM_COLAB_BIN", "colab"), "version"]),
+            "kaggle": _first_line([_binary("TREM_KAGGLE_BIN", "kaggle"), "--version"]),
+        },
+    }
 
 
 def write(run_dir: str | Path, *, run, artifacts: list[str]) -> Path:
@@ -16,7 +37,9 @@ def write(run_dir: str | Path, *, run, artifacts: list[str]) -> Path:
         "machine": run.machine,
         "session": run.remote_ref,
         "artifacts": list(artifacts),
-        "git": _git_sha(),
+        "git_sha": run.git_sha,
+        "git_dirty": run.git_dirty,
+        "tools": dict(run.tool_versions),
     }
     out = Path(run_dir) / "manifest.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -24,17 +47,36 @@ def write(run_dir: str | Path, *, run, artifacts: list[str]) -> Path:
     return out
 
 
-def _git_sha() -> str:
+def _binary(env_var: str, default: str) -> str:
+    return os.environ.get(env_var, default)
+
+
+def _run(argv: list[str], cwd: str | Path | None) -> subprocess.CompletedProcess | None:
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
+        return subprocess.run(
+            argv, cwd=cwd, check=False, capture_output=True, text=True, timeout=30
         )
     except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _git_sha(cwd: Path) -> str:
+    result = _run(["git", "rev-parse", "HEAD"], cwd)
+    if result is None or result.returncode != 0:
         return "unknown"
-    if result.returncode != 0:
+    return result.stdout.strip() or "unknown"
+
+
+def _git_dirty(cwd: Path) -> bool:
+    result = _run(["git", "status", "--porcelain"], cwd)
+    if result is None or result.returncode != 0:
+        return False
+    return bool(result.stdout.strip())
+
+
+def _first_line(argv: list[str]) -> str:
+    result = _run(argv, None)
+    if result is None or result.returncode != 0:
         return "unknown"
-    return result.stdout.strip()
+    lines = result.stdout.strip().splitlines()
+    return lines[0].strip() if lines else "unknown"

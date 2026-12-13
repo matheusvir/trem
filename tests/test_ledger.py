@@ -1,6 +1,33 @@
+import json
+
 import pytest
 
 from trem import ledger
+
+
+def test_old_run_json_loads_with_env_defaults(tmp_path):
+    run_dir = tmp_path / "old"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "id": "old",
+                "spec_hash": "abc",
+                "seed": 1,
+                "provider": "colab",
+                "machine": "cpu",
+                "remote_ref": "",
+                "remote_dir": "",
+                "status": "queued",
+                "submitted_at": "",
+                "finished_at": "",
+            }
+        )
+    )
+    run = ledger.load(tmp_path, "old")
+    assert run.git_sha == "unknown"
+    assert run.git_dirty is False
+    assert run.tool_versions == {}
 
 
 def test_create_and_reload(tmp_path):

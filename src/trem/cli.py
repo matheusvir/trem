@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 from trem import analyze as analyze_mod
@@ -37,6 +38,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--config", required=True, help="Job spec file.")
     p_plan.add_argument("--no-colab", action="store_true")
     p_plan.add_argument("--no-kaggle", action="store_true")
+    p_plan.add_argument(
+        "--offline",
+        action="store_true",
+        help="Skip provider probes and plan against the static machine table.",
+    )
     p_plan.set_defaults(func=cmd_plan)
 
     p_job = sub.add_parser("job", help="Manage job specs.")
@@ -119,17 +125,86 @@ def cmd_analyze(argv: argparse.Namespace) -> int:
     return 0
 
 
+def _static_availability() -> dict:
+    return {
+        provider: {"available": True, "gpus": list(gpus)}
+        for provider, gpus in policy_mod.DEFAULT_GPUS.items()
+    }
+
+
+def _kaggle_quota_note() -> str | None:
+    """Warn-only: a zero GPU quota does not remove the provider from placement."""
+    try:
+        quota = kaggle_mod.quota()
+    except (OSError, ValueError):
+        return None
+    if not quota.get("available"):
+        return None
+    gpu = quota.get("resources", {}).get("GPU")
+    if not gpu:
+        return None
+    match = re.match(r"\s*([0-9.]+)", str(gpu.get("remaining", "")))
+    if match:
+        try:
+            if float(match.group(1)) <= 0:
+                return "kaggle GPU quota exhausted"
+        except ValueError:
+            return None
+    return None
+
+
+def _build_availability(offline: bool = False) -> tuple[dict, list[str]]:
+    """Probe providers once and turn them into a policy availability dict."""
+    warnings: list[str] = []
+    if offline:
+        warnings.append("availability not checked (--offline); using static table")
+        return _static_availability(), warnings
+    availability: dict = {}
+    probes = {"colab": colab_mod.probe, "kaggle": kaggle_mod.probe}
+    for provider, gpus in policy_mod.DEFAULT_GPUS.items():
+        state = probes[provider]()
+        reason = str(state.get("reason", ""))
+        if state.get("available"):
+            availability[provider] = {"available": True, "gpus": list(gpus)}
+        elif reason.startswith("binary not found"):
+            availability[provider] = {"available": True, "gpus": list(gpus)}
+            warnings.append(
+                f"{provider}: CLI not installed, assuming availability from static table"
+            )
+        else:
+            availability[provider] = {
+                "available": False,
+                "reason": reason or "unavailable",
+                "gpus": list(gpus),
+            }
+    if availability.get("kaggle", {}).get("available"):
+        note = _kaggle_quota_note()
+        if note:
+            warnings.append(note)
+    return availability, warnings
+
+
 def cmd_plan(argv: argparse.Namespace) -> int:
     try:
         spec = job_mod.load(argv.config)
     except job_mod.JobError as exc:
         print(f"invalid job: {exc}", file=sys.stderr)
         return 2
-    availability = policy_mod.default_availability()
+    availability, warnings = _build_availability(getattr(argv, "offline", False))
+    for warning in warnings:
+        print(warning, file=sys.stderr)
     if argv.no_colab:
-        availability["colab"] = {"available": False, "reason": "disabled by flag"}
+        availability["colab"] = {
+            "available": False,
+            "reason": "disabled by flag",
+            "gpus": list(policy_mod.DEFAULT_GPUS["colab"]),
+        }
     if argv.no_kaggle:
-        availability["kaggle"] = {"available": False, "reason": "disabled by flag"}
+        availability["kaggle"] = {
+            "available": False,
+            "reason": "disabled by flag",
+            "gpus": list(policy_mod.DEFAULT_GPUS["kaggle"]),
+        }
     try:
         result = policy_mod.plan(spec, availability)
     except policy_mod.PolicyError as exc:
@@ -137,6 +212,8 @@ def cmd_plan(argv: argparse.Namespace) -> int:
         return 1
     print(f"provider={result.provider} machine={result.machine}")
     print(result.reason)
+    for warning in result.warnings:
+        print(warning, file=sys.stderr)
     return 0
 
 
@@ -180,21 +257,23 @@ def cmd_run(argv: argparse.Namespace) -> int:
     if not _Path(argv.script).is_file():
         print(f"script not found: {argv.script}", file=sys.stderr)
         return 2
-    availability = policy_mod.default_availability()
+    availability, warnings = _build_availability(False)
+    for warning in warnings:
+        print(warning, file=sys.stderr)
     if argv.provider:
         for name in availability:
             if name != argv.provider:
-                availability[name] = {"available": False, "reason": "not selected"}
+                availability[name] = {
+                    "available": False,
+                    "reason": "not selected",
+                    "gpus": list(availability[name].get("gpus", policy_mod.DEFAULT_GPUS[name])),
+                }
     try:
         placement = policy_mod.plan(spec, availability)
     except policy_mod.PolicyError as exc:
         print(f"no placement: {exc}", file=sys.stderr)
         return 1
-    probes = {"colab": colab_mod.probe, "kaggle": kaggle_mod.probe}
-    state = probes[placement.provider]()
-    if not state.get("available"):
-        print(f"{placement.provider} unavailable: {state.get('reason')}", file=sys.stderr)
-        return 1
+    state = availability[placement.provider]
     runs_dir = _Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
     run = ledger_mod.create(

@@ -8,6 +8,18 @@ from trem.adapters.base import AdapterError
 from trem.cli import main
 
 
+@pytest.fixture(autouse=True)
+def _offline_providers(monkeypatch):
+    # No real probes/quota calls: individual tests override what they need.
+    monkeypatch.setattr(
+        cli_mod.colab_mod, "probe", lambda: {"available": False, "reason": "test offline"}
+    )
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod, "probe", lambda: {"available": False, "reason": "test offline"}
+    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: {"available": False})
+
+
 def colab_up(monkeypatch):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
 
@@ -278,7 +290,9 @@ def test_run_refuses_when_provider_down(tmp_path, monkeypatch, capsys):
         )
         == 1
     )
-    assert "unavailable" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "no placement" in err
+    assert "no auth" in err
 
 
 def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):

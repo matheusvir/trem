@@ -16,8 +16,11 @@ ACCELERATOR_MACHINE = {
     "tpu": "tpu",
 }
 
-# GPUs each provider can offer; doctor replaces this with live data when available.
-DEFAULT_GPUS = {"colab": ["t4", "l4", "g4", "a100", "h100"], "kaggle": ["t4", "a100"]}
+# Machines each provider can offer; static truth, probes only gate availability.
+DEFAULT_GPUS = {
+    "colab": ["t4", "l4", "g4", "a100", "h100", "tpu"],
+    "kaggle": ["t4", "tpu"],
+}
 
 
 def default_availability() -> dict:

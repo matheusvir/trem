@@ -59,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--yes", action="store_true", help="Confirm the plan.")
     p_run.add_argument("--provider", choices=["colab", "kaggle"])
     p_run.add_argument("--keep", action="store_true", help="Keep the VM after collecting.")
+    p_run.add_argument(
+        "--wait-timeout",
+        type=int,
+        default=43200,
+        help="Seconds to wait for a Kaggle kernel before giving up (default 12h).",
+    )
     p_run.add_argument("--runs-dir", default="runs")
     p_run.set_defaults(func=cmd_run)
 
@@ -285,9 +291,16 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
     ledger_mod.update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
     try:
         kaggle_mod.push(kernel_dir)
-        final = kaggle_mod.wait(bundle["ref"])
+        final = kaggle_mod.wait(bundle["ref"], timeout_s=argv.wait_timeout)
         _ensure_local_dirs(run_dir, spec.artifacts)
         kaggle_mod.fetch(bundle["ref"], run_dir)
+    except kaggle_mod.WaitTimeout:
+        print(
+            f"wait timed out; run {run.id} stays running. Resume with "
+            f"'trem status {run.id}' and 'trem fetch {run.id} --config {argv.config}'.",
+            file=sys.stderr,
+        )
+        return 124
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())

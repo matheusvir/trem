@@ -102,6 +102,17 @@ def test_collect_steps_stay_under_run_dir(tmp_path):
         assert target.resolve().is_relative_to(run_dir.resolve())
 
 
+def test_collect_steps_retry_policy(tmp_path):
+    steps = colab.build_collect_steps("s1", "/content/trem_runs/s1", ["a.bin", "b.bin"], tmp_path)
+    downloads, log = steps[:-1], steps[-1]
+    assert [(step.idempotent, step.artifact) for step in downloads] == [
+        (False, "a.bin"),
+        (False, "b.bin"),
+    ]
+    assert log.idempotent is True
+    assert log.artifact is None
+
+
 def test_stop_step(tmp_path):
     assert colab.build_stop_step("s1").argv == ["colab", "stop", "-s", "s1"]
 

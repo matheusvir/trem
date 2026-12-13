@@ -319,6 +319,93 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     assert main(["status", "nope", "--runs-dir", str(tmp_path)]) == 1
 
 
+def test_partial_artifacts_still_finish(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_text(
+        'accelerator: none\nartifacts: ["a.json", "b.json"]\n'
+        'run_cmd: "python train.py --seed {seed}"\n'
+    )
+    calls = []
+
+    def fake(argv, stdin=None):
+        calls.append(argv)
+        if argv[1] == "download" and argv[4].endswith("b.json"):
+            raise AdapterError("missing remote file")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fake)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    manifest = json.loads((runs / run_id / "manifest.json").read_text())
+    assert manifest["artifacts"] == ["a.json"]
+    assert "b.json" in capsys.readouterr().err
+
+
+def test_fetch_zero_landed_exits_one_but_keeps_manifest(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
+    runs = tmp_path / "runs"
+    main(
+        [
+            "run",
+            "--config",
+            str(config),
+            "--script",
+            str(tmp_path / "train.py"),
+            "--seed",
+            "7",
+            "--yes",
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+
+    def fail_downloads(argv, stdin=None):
+        if argv[1] == "download":
+            raise AdapterError("gone")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fail_downloads)
+    out = tmp_path / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run_id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 1
+    )
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["artifacts"] == []
+
+
 def test_missing_config(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["run"])

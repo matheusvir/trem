@@ -21,6 +21,7 @@ class Step:
     stdin: str | None = None
     desc: str = ""
     idempotent: bool = False
+    artifact: str | None = None
 
 
 @dataclass(frozen=True)
@@ -106,11 +107,13 @@ def build_collect_steps(
 ) -> list[Step]:
     """Download artifacts and export the session log. Pure."""
     local = Path(local_dir)
+    # Download steps are not idempotent: one attempt each, recovery is
+    # `trem fetch`. The log export stays retryable.
     steps = [
         Step(
             _base() + ["download", "-s", session, f"{remote_dir}/{name}", str(local / name)],
             desc=f"download {name}",
-            idempotent=True,
+            artifact=name,
         )
         for name in artifacts
     ]

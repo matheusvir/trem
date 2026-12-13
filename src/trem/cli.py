@@ -224,14 +224,20 @@ def _run_colab(argv, spec, placement, run) -> int:
         _execute(seq.steps)
         collect = colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir)
         _ensure_local_dirs(run_dir, spec.artifacts)
-        _execute(collect)
+        landed = _collect(collect, spec.artifacts)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         if not argv.keep:
             _best_effort_stop(run.id)
         ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         return 1
-    manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=spec.artifacts)
+    if spec.artifacts and not landed:
+        print(
+            f"warning: no artifacts landed for run {run.id}; retry the download with "
+            f"'trem fetch {run.id} --config {argv.config}'.",
+            file=sys.stderr,
+        )
+    manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=landed)
     if not argv.keep:
         try:
             base_mod.run_step(colab_mod.build_stop_step(run.id).argv)
@@ -296,6 +302,33 @@ def _execute(steps) -> None:
             base_mod.run_with_retry(step.argv, step.stdin)
         else:
             base_mod.run_step(step.argv, step.stdin)
+
+
+def _collect(steps, artifacts) -> list[str]:
+    """Run collect steps, tolerating partial failures. Returns landed artifacts.
+
+    A failing artifact download only skips that artifact; a failing log export
+    is warned about and skipped. Exec steps do not go through here, so a run
+    still fails hard when the script itself fails.
+    """
+    landed: list[str] = []
+    total = len(steps)
+    for i, step in enumerate(steps, 1):
+        print(f"[{i}/{total}] {step.desc or ' '.join(step.argv)}", flush=True)
+        try:
+            if step.idempotent:
+                base_mod.run_with_retry(step.argv, step.stdin)
+            else:
+                base_mod.run_step(step.argv, step.stdin)
+        except AdapterError as exc:
+            if step.artifact is not None:
+                print(f"warning: missing artifact {step.artifact}: {exc}", file=sys.stderr)
+            else:
+                print(f"warning: {step.desc or 'collect step'} failed: {exc}", file=sys.stderr)
+            continue
+        if step.artifact is not None:
+            landed.append(step.artifact)
+    return [name for name in artifacts if name in landed]
 
 
 def _ensure_local_dirs(base_dir, artifacts) -> None:
@@ -378,16 +411,14 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
         print("run has no remote dir recorded", file=sys.stderr)
         return 1
     out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
-    try:
-        collect = colab_mod.build_collect_steps(
-            run.remote_ref or run.id, run.remote_dir, spec.artifacts, out
-        )
-        _ensure_local_dirs(out, spec.artifacts)
-        _execute(collect)
-    except AdapterError as exc:
-        print(str(exc), file=sys.stderr)
+    collect = colab_mod.build_collect_steps(
+        run.remote_ref or run.id, run.remote_dir, spec.artifacts, out
+    )
+    _ensure_local_dirs(out, spec.artifacts)
+    landed = _collect(collect, spec.artifacts)
+    manifest_mod.write(out, run=run, artifacts=landed)
+    if spec.artifacts and not landed:
         return 1
-    manifest_mod.write(out, run=run, artifacts=spec.artifacts)
     print(f"artifacts in {out}")
     return 0
 

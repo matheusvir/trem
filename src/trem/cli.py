@@ -108,13 +108,21 @@ def cmd_doctor(argv: argparse.Namespace) -> int:
 
 
 def cmd_analyze(argv: argparse.Namespace) -> int:
-    result = analyze_mod.analyze_script(argv.script)
+    try:
+        result = analyze_mod.analyze_script(argv.script)
+    except FileNotFoundError:
+        print(f"script not found: {argv.script}", file=sys.stderr)
+        return 2
     print(f"kind={result.kind} confidence={result.confidence}")
     for reason in result.reasons:
         print(f"- {reason}")
     if argv.draft:
         raw = analyze_mod.draft_job(argv.script)
-        job_mod.dump(argv.draft, raw)
+        try:
+            job_mod.dump(argv.draft, raw)
+        except job_mod.JobError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(f"draft written to {argv.draft} (confirm before use)")
     return 0
 

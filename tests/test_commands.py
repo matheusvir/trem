@@ -48,6 +48,38 @@ def test_job_init(tmp_path, monkeypatch, capsys):
     assert (tmp_path / "job.yaml").exists()
 
 
+def test_plan_malformed_yaml_is_exit_2(tmp_path, capsys):
+    config = write(tmp_path, "job.yaml", "artifacts: [a, b\n")
+    assert main(["plan", "--config", str(config)]) == 2
+    err = capsys.readouterr().err
+    assert "invalid job" in err
+    assert "Traceback" not in err
+
+
+def test_plan_bad_run_cmd_is_exit_2(tmp_path, capsys):
+    config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed} {}"\n')
+    assert main(["plan", "--config", str(config)]) == 2
+    err = capsys.readouterr().err
+    assert "placeholder" in err
+    assert "Traceback" not in err
+
+
+def test_analyze_missing_script_is_exit_2(tmp_path, capsys):
+    assert main(["analyze", str(tmp_path / "nope.py")]) == 2
+    err = capsys.readouterr().err
+    assert "not found" in err
+    assert "Traceback" not in err
+
+
+def test_analyze_draft_existing_keeps_file(tmp_path, capsys):
+    script = write(tmp_path, "train.py", "import torch\n")
+    draft = write(tmp_path, "job.yaml", "original\n")
+    assert main(["analyze", str(script), "--draft", str(draft)]) == 2
+    assert draft.read_text() == "original\n"
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+
+
 def test_plan_requires_config():
     import pytest
 

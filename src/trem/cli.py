@@ -113,6 +113,9 @@ def cmd_analyze(argv: argparse.Namespace) -> int:
     except FileNotFoundError:
         print(f"script not found: {argv.script}", file=sys.stderr)
         return 2
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read script: {exc}", file=sys.stderr)
+        return 2
     print(f"kind={result.kind} confidence={result.confidence}")
     for reason in result.reasons:
         print(f"- {reason}")
@@ -120,7 +123,7 @@ def cmd_analyze(argv: argparse.Namespace) -> int:
         raw = analyze_mod.draft_job(argv.script)
         try:
             job_mod.dump(argv.draft, raw)
-        except job_mod.JobError as exc:
+        except (job_mod.JobError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(f"draft written to {argv.draft} (confirm before use)")
@@ -151,9 +154,9 @@ def cmd_plan(argv: argparse.Namespace) -> int:
 def cmd_job_init(argv: argparse.Namespace) -> int:
     try:
         job_mod.write_skeleton(argv.path)
-    except job_mod.JobError as exc:
+    except (job_mod.JobError, OSError) as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 2
     print(f"skeleton written to {argv.path}")
     return 0
 

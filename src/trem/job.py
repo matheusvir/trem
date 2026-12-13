@@ -65,7 +65,11 @@ class JobSpec:
 
 
 def load(path: str | Path) -> JobSpec:
-    text = Path(path).read_text()
+    try:
+        text = Path(path).read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        detail = " ".join(str(exc).split())
+        raise JobError(f"cannot read job file: {detail}") from exc
     try:
         raw = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:

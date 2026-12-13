@@ -169,7 +169,7 @@ def build_kernel_dir(
         raise AdapterError(f"script not found: {script}")
     try:
         rendered = spec.run_cmd.format(seed=seed, out="/kaggle/working")
-    except KeyError as exc:
+    except (KeyError, IndexError, ValueError) as exc:
         raise AdapterError(f"run_cmd has unknown placeholder {exc}; use {{seed}} and {{out}}")
     import shlex
 

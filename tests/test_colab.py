@@ -5,6 +5,7 @@ import pytest
 
 from trem import job
 from trem.adapters import colab
+from trem.adapters.base import AdapterError
 
 
 def spec(**kw):
@@ -73,6 +74,14 @@ def test_tpu_uses_versioned_flag(tmp_path):
 def test_unknown_placeholder_rejected():
     with pytest.raises(job.JobError, match="placeholder"):
         job.validate({"run_cmd": "python train.py --seed {seed} --lr {lr}"})
+
+
+def test_build_run_steps_bad_placeholder_is_adapter_error(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    spec = job.JobSpec(run_cmd="python train.py --seed {seed} {}")
+    with pytest.raises(AdapterError, match="placeholder"):
+        colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
 
 
 def test_collect_steps_download_each_artifact(tmp_path):

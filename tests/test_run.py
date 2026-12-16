@@ -77,6 +77,39 @@ def test_run_collects_and_finishes(tmp_path, monkeypatch, capsys):
     assert any("session_log.md" in " ".join(a) for a in calls)
 
 
+def test_run_rejects_long_before_probing(tmp_path, monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise AssertionError("chain refusal must short-circuit before probing")
+
+    monkeypatch.setattr(cli_mod.colab_mod, "probe", boom)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", boom)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", boom)
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_text('size: long\nrun_cmd: "python train.py --seed {seed}"\n')
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(tmp_path / "runs"),
+            ]
+        )
+        == 1
+    )
+    err = capsys.readouterr().err
+    assert "no placement" in err
+    assert "reaches the 12h" in err
+    assert "size: light" in err
+
+
 def test_run_needs_yes(tmp_path, capsys):
     config = project(tmp_path)
     assert (

@@ -88,6 +88,7 @@ def test_plan_offline_skips_probes(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(cli_mod.colab_mod, "probe", boom)
     monkeypatch.setattr(cli_mod.kaggle_mod, "quota", boom)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", boom)
     config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config), "--offline"]) == 0
     assert "not checked" in capsys.readouterr().err
@@ -153,6 +154,20 @@ def test_plan_kaggle_unavailable_reports_probe_reason(tmp_path, monkeypatch, cap
     config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config)]) == 1
     assert "not logged in" in capsys.readouterr().err
+
+
+def test_plan_kaggle_quota_unreadable_uses_probe(tmp_path, monkeypatch, capsys):
+    patch_providers(
+        monkeypatch,
+        colab={"available": False, "reason": "no auth"},
+        kaggle={"available": False, "reason": "unrecognized quota output"},
+        kaggle_probe={"available": True},
+    )
+    config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
+    assert main(["plan", "--config", str(config)]) == 0
+    captured = capsys.readouterr()
+    assert "provider=kaggle machine=cpu" in captured.out
+    assert "quota" in captured.err
 
 
 def test_build_availability_does_not_mark_excluded_available(monkeypatch):

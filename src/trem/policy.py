@@ -23,12 +23,6 @@ DEFAULT_GPUS = {
 }
 
 
-def default_availability() -> dict:
-    return {
-        provider: {"available": True, "gpus": list(gpus)} for provider, gpus in DEFAULT_GPUS.items()
-    }
-
-
 class PolicyError(ValueError):
     """No viable placement for this job."""
 

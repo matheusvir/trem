@@ -176,7 +176,12 @@ def _build_availability(
             state = kaggle_mod.quota()
             if not state.get("available"):
                 probe_state = kaggle_mod.probe()
-                if probe_state.get("reason"):
+                if probe_state.get("available"):
+                    warnings.append(
+                        "kaggle: quota table unreadable, assuming availability from probe"
+                    )
+                    state = {"available": True}
+                elif probe_state.get("reason"):
                     merged = dict(state)
                     merged["reason"] = probe_state["reason"]
                     if probe_state.get("missing_binary"):
@@ -284,6 +289,9 @@ def cmd_run(argv: argparse.Namespace) -> int:
     except job_mod.JobError as exc:
         print(f"invalid job: {exc}", file=sys.stderr)
         return 2
+    if spec.needs_chain():
+        print(f"no placement: {policy_mod.CHAIN_MESSAGE}", file=sys.stderr)
+        return 1
     if not argv.yes:
         print("refusing to run without --yes", file=sys.stderr)
         return 2
@@ -293,14 +301,6 @@ def cmd_run(argv: argparse.Namespace) -> int:
     availability, warnings = _build_availability(False, strict=True, only=argv.provider)
     for warning in warnings:
         print(warning, file=sys.stderr)
-    if argv.provider:
-        for name in availability:
-            if name != argv.provider:
-                availability[name] = {
-                    "available": False,
-                    "reason": "not selected",
-                    "gpus": list(availability[name].get("gpus", policy_mod.DEFAULT_GPUS[name])),
-                }
     try:
         placement = policy_mod.plan(spec, availability)
     except policy_mod.PolicyError as exc:

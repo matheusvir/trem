@@ -8,10 +8,15 @@ def write(tmp_path, name, body):
     return p
 
 
+KAGGLE_UP = {
+    "available": True,
+    "resources": {"GPU": {"used": "0h", "remaining": "30h", "total": "30h"}},
+}
+
+
 def patch_providers(monkeypatch, *, colab=None, kaggle=None):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: colab or {"available": True})
-    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: kaggle or {"available": True})
-    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: {"available": False})
+    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: kaggle or KAGGLE_UP)
 
 
 def test_analyze_reports_kind(tmp_path, capsys):
@@ -62,8 +67,8 @@ def test_plan_only_kaggle_configured(tmp_path, monkeypatch, capsys):
 def test_plan_binary_not_found_uses_static(tmp_path, monkeypatch, capsys):
     patch_providers(
         monkeypatch,
-        colab={"available": False, "reason": "binary not found: colab"},
-        kaggle={"available": False, "reason": "binary not found: kaggle"},
+        colab={"available": False, "reason": "binary not found: colab", "missing_binary": True},
+        kaggle={"available": False, "reason": "binary not found: kaggle", "missing_binary": True},
     )
     config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config)]) == 0
@@ -77,10 +82,24 @@ def test_plan_offline_skips_probes(tmp_path, monkeypatch, capsys):
         raise AssertionError("probe must not run with --offline")
 
     monkeypatch.setattr(cli_mod.colab_mod, "probe", boom)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", boom)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", boom)
     config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config), "--offline"]) == 0
     assert "not checked" in capsys.readouterr().err
+
+
+def test_plan_calls_kaggle_quota_once(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
+
+    def quota():
+        calls.append(1)
+        return KAGGLE_UP
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", quota)
+    config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
+    assert main(["plan", "--config", str(config)]) == 0
+    assert len(calls) == 1
 
 
 def test_plan_tpu_colab_then_kaggle(tmp_path, monkeypatch, capsys):

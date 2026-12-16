@@ -14,14 +14,22 @@ def _offline_providers(monkeypatch):
     monkeypatch.setattr(
         cli_mod.colab_mod, "probe", lambda: {"available": False, "reason": "test offline"}
     )
-    monkeypatch.setattr(
-        cli_mod.kaggle_mod, "probe", lambda: {"available": False, "reason": "test offline"}
-    )
     monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: {"available": False})
 
 
 def colab_up(monkeypatch):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
+
+
+def kaggle_up(monkeypatch):
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "quota",
+        lambda: {
+            "available": True,
+            "resources": {"GPU": {"used": "0h", "remaining": "30h", "total": "30h"}},
+        },
+    )
 
 
 def project(tmp_path):
@@ -76,9 +84,77 @@ def test_run_needs_yes(tmp_path, capsys):
     )
 
 
+def test_run_missing_binary_fails_closed(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli_mod.colab_mod,
+        "probe",
+        lambda: {"available": False, "reason": "binary not found: colab", "missing_binary": True},
+    )
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 1
+    )
+    assert not runs.exists()
+    err = capsys.readouterr().err
+    assert "no placement" in err
+    assert "binary not found" in err
+
+
+def test_run_provider_kaggle_skips_colab_probe(tmp_path, monkeypatch, capsys):
+    colab_calls = []
+
+    def colab_probe():
+        colab_calls.append(1)
+        return {"available": True}
+
+    monkeypatch.setattr(cli_mod.colab_mod, "probe", colab_probe)
+    kaggle_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    assert colab_calls == []
+
+
 def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
@@ -112,7 +188,7 @@ def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
 
 def test_run_marks_kernel_error_failed(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "KernelWorkerStatus.ERROR")
@@ -297,7 +373,7 @@ def test_run_refuses_when_provider_down(tmp_path, monkeypatch, capsys):
 
 def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
@@ -565,7 +641,7 @@ def test_stop_colab_run_without_session(tmp_path, monkeypatch, capsys):
 
 def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")

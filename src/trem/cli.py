@@ -125,21 +125,8 @@ def cmd_analyze(argv: argparse.Namespace) -> int:
     return 0
 
 
-def _static_availability() -> dict:
-    return {
-        provider: {"available": True, "gpus": list(gpus)}
-        for provider, gpus in policy_mod.DEFAULT_GPUS.items()
-    }
-
-
-def _kaggle_quota_note() -> str | None:
+def _kaggle_quota_note(quota: dict) -> str | None:
     """Warn-only: a zero GPU quota does not remove the provider from placement."""
-    try:
-        quota = kaggle_mod.quota()
-    except (OSError, ValueError):
-        return None
-    if not quota.get("available"):
-        return None
     gpu = quota.get("resources", {}).get("GPU")
     if not gpu:
         return None
@@ -153,34 +140,53 @@ def _kaggle_quota_note() -> str | None:
     return None
 
 
-def _build_availability(offline: bool = False) -> tuple[dict, list[str]]:
-    """Probe providers once and turn them into a policy availability dict."""
+def _build_availability(
+    offline: bool = False,
+    strict: bool = False,
+    only: str | None = None,
+    exclude: tuple[str, ...] = (),
+) -> tuple[dict, list[str]]:
+    """Probe the selected providers once and build a policy availability dict.
+
+    `strict` (cmd_run) fails closed when a CLI is missing; the permissive mode
+    (cmd_plan) falls back to the static table with a warning. Providers outside
+    `only`/`exclude` are not probed.
+    """
     warnings: list[str] = []
+    availability = policy_mod.default_availability()
     if offline:
         warnings.append("availability not checked (--offline); using static table")
-        return _static_availability(), warnings
-    availability: dict = {}
-    probes = {"colab": colab_mod.probe, "kaggle": kaggle_mod.probe}
-    for provider, gpus in policy_mod.DEFAULT_GPUS.items():
-        state = probes[provider]()
-        reason = str(state.get("reason", ""))
-        if state.get("available"):
-            availability[provider] = {"available": True, "gpus": list(gpus)}
-        elif reason.startswith("binary not found"):
-            availability[provider] = {"available": True, "gpus": list(gpus)}
-            warnings.append(
-                f"{provider}: CLI not installed, assuming availability from static table"
-            )
+        return availability, warnings
+    targets = [only] if only else list(policy_mod.DEFAULT_GPUS)
+    targets = [provider for provider in targets if provider not in exclude]
+    for provider in targets:
+        if provider == "kaggle":
+            state = kaggle_mod.quota()
         else:
-            availability[provider] = {
-                "available": False,
-                "reason": reason or "unavailable",
-                "gpus": list(gpus),
-            }
-    if availability.get("kaggle", {}).get("available"):
-        note = _kaggle_quota_note()
-        if note:
-            warnings.append(note)
+            state = colab_mod.probe()
+        if state.get("missing_binary"):
+            if strict:
+                availability[provider] = {
+                    "available": False,
+                    "reason": state.get("reason", "binary not found"),
+                    "gpus": list(policy_mod.DEFAULT_GPUS[provider]),
+                }
+            else:
+                warnings.append(
+                    f"{provider}: CLI not installed, assuming availability from static table"
+                )
+            continue
+        if state.get("available"):
+            if provider == "kaggle":
+                note = _kaggle_quota_note(state)
+                if note:
+                    warnings.append(note)
+            continue
+        availability[provider] = {
+            "available": False,
+            "reason": state.get("reason") or "unavailable",
+            "gpus": list(policy_mod.DEFAULT_GPUS[provider]),
+        }
     return availability, warnings
 
 
@@ -190,7 +196,17 @@ def cmd_plan(argv: argparse.Namespace) -> int:
     except job_mod.JobError as exc:
         print(f"invalid job: {exc}", file=sys.stderr)
         return 2
-    availability, warnings = _build_availability(getattr(argv, "offline", False))
+    if spec.needs_chain():
+        print(
+            "no placement: job exceeds the 12h single-session limit; "
+            "session chaining arrives in a later phase",
+            file=sys.stderr,
+        )
+        return 1
+    exclude = tuple(
+        name for name, blocked in (("colab", argv.no_colab), ("kaggle", argv.no_kaggle)) if blocked
+    )
+    availability, warnings = _build_availability(getattr(argv, "offline", False), exclude=exclude)
     for warning in warnings:
         print(warning, file=sys.stderr)
     if argv.no_colab:
@@ -212,8 +228,6 @@ def cmd_plan(argv: argparse.Namespace) -> int:
         return 1
     print(f"provider={result.provider} machine={result.machine}")
     print(result.reason)
-    for warning in result.warnings:
-        print(warning, file=sys.stderr)
     return 0
 
 
@@ -257,7 +271,7 @@ def cmd_run(argv: argparse.Namespace) -> int:
     if not _Path(argv.script).is_file():
         print(f"script not found: {argv.script}", file=sys.stderr)
         return 2
-    availability, warnings = _build_availability(False)
+    availability, warnings = _build_availability(False, strict=True, only=argv.provider)
     for warning in warnings:
         print(warning, file=sys.stderr)
     if argv.provider:
@@ -273,7 +287,6 @@ def cmd_run(argv: argparse.Namespace) -> int:
     except policy_mod.PolicyError as exc:
         print(f"no placement: {exc}", file=sys.stderr)
         return 1
-    state = availability[placement.provider]
     runs_dir = _Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
     run = ledger_mod.create(
@@ -284,7 +297,7 @@ def cmd_run(argv: argparse.Namespace) -> int:
         machine=placement.machine,
     )
     if placement.provider == "kaggle":
-        return _run_kaggle(argv, spec, placement, run, state)
+        return _run_kaggle(argv, spec, placement, run)
     return _run_colab(argv, spec, placement, run)
 
 
@@ -341,7 +354,7 @@ def _run_colab(argv, spec, placement, run) -> int:
     return 0
 
 
-def _run_kaggle(argv, spec, placement, run, state) -> int:
+def _run_kaggle(argv, spec, placement, run) -> int:
     from pathlib import Path as _Path
 
     runs_dir = _Path(argv.runs_dir)
@@ -355,7 +368,7 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
             seed=argv.seed,
             session=run.id,
             kernel_dir=kernel_dir,
-            username=state.get("username"),
+            username=None,
         )
     except AdapterError as exc:
         ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())

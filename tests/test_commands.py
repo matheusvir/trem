@@ -14,9 +14,14 @@ KAGGLE_UP = {
 }
 
 
-def patch_providers(monkeypatch, *, colab=None, kaggle=None):
+def patch_providers(monkeypatch, *, colab=None, kaggle=None, kaggle_probe=None):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: colab or {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: kaggle or KAGGLE_UP)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "probe",
+        lambda: kaggle_probe or {"available": False, "reason": "no auth"},
+    )
 
 
 def test_analyze_reports_kind(tmp_path, capsys):
@@ -123,6 +128,50 @@ def test_plan_a100_only_kaggle_not_offered(tmp_path, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "kaggle" in err
     assert "a100 not offered" in err
+
+
+def test_plan_chain_refusal_teaches_remedy(tmp_path, monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise AssertionError("chain refusal must short-circuit before probing")
+
+    monkeypatch.setattr(cli_mod.colab_mod, "probe", boom)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "quota", boom)
+    config = write(tmp_path, "job.yaml", 'size: long\nrun_cmd: "python t.py --seed {seed}"\n')
+    assert main(["plan", "--config", str(config)]) == 1
+    err = capsys.readouterr().err
+    assert "reaches the 12h" in err
+    assert "size: light" in err
+
+
+def test_plan_kaggle_unavailable_reports_probe_reason(tmp_path, monkeypatch, capsys):
+    patch_providers(
+        monkeypatch,
+        colab={"available": False, "reason": "no auth"},
+        kaggle={"available": False, "reason": "quota check failed"},
+        kaggle_probe={"available": False, "reason": "not logged in (run `kaggle auth login`)"},
+    )
+    config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
+    assert main(["plan", "--config", str(config)]) == 1
+    assert "not logged in" in capsys.readouterr().err
+
+
+def test_build_availability_does_not_mark_excluded_available(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.colab_mod, "probe", lambda: calls.append("colab") or {"available": True}
+    )
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "quota",
+        lambda: {
+            "available": True,
+            "resources": {"GPU": {"used": "0h", "remaining": "30h", "total": "30h"}},
+        },
+    )
+    availability, _ = cli_mod._build_availability(exclude=("colab",))
+    assert calls == []
+    assert "colab" not in availability
+    assert availability["kaggle"]["available"] is True
 
 
 def test_job_init(tmp_path, monkeypatch, capsys):

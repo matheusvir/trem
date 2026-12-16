@@ -14,6 +14,9 @@ def _offline_providers(monkeypatch):
     monkeypatch.setattr(
         cli_mod.colab_mod, "probe", lambda: {"available": False, "reason": "test offline"}
     )
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod, "probe", lambda: {"available": False, "reason": "test offline"}
+    )
     monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: {"available": False})
 
 

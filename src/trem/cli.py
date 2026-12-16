@@ -150,33 +150,56 @@ def _build_availability(
 
     `strict` (cmd_run) fails closed when a CLI is missing; the permissive mode
     (cmd_plan) falls back to the static table with a warning. Providers outside
-    `only`/`exclude` are not probed.
+    `only`/`exclude` are not probed and are not marked available.
     """
     warnings: list[str] = []
-    availability = policy_mod.default_availability()
+    if only:
+        targets = [only]
+    else:
+        targets = list(policy_mod.DEFAULT_GPUS)
+    targets = [provider for provider in targets if provider not in exclude]
     if offline:
         warnings.append("availability not checked (--offline); using static table")
-        return availability, warnings
-    targets = [only] if only else list(policy_mod.DEFAULT_GPUS)
-    targets = [provider for provider in targets if provider not in exclude]
+        return (
+            {
+                provider: {
+                    "available": True,
+                    "gpus": list(policy_mod.DEFAULT_GPUS[provider]),
+                }
+                for provider in targets
+            },
+            warnings,
+        )
+    availability: dict = {}
     for provider in targets:
         if provider == "kaggle":
             state = kaggle_mod.quota()
+            if not state.get("available"):
+                probe_state = kaggle_mod.probe()
+                if probe_state.get("reason"):
+                    merged = dict(state)
+                    merged["reason"] = probe_state["reason"]
+                    if probe_state.get("missing_binary"):
+                        merged["missing_binary"] = True
+                    state = merged
         else:
             state = colab_mod.probe()
+        gpus = list(policy_mod.DEFAULT_GPUS[provider])
         if state.get("missing_binary"):
             if strict:
                 availability[provider] = {
                     "available": False,
                     "reason": state.get("reason", "binary not found"),
-                    "gpus": list(policy_mod.DEFAULT_GPUS[provider]),
+                    "gpus": gpus,
                 }
             else:
+                availability[provider] = {"available": True, "gpus": gpus}
                 warnings.append(
                     f"{provider}: CLI not installed, assuming availability from static table"
                 )
             continue
         if state.get("available"):
+            availability[provider] = {"available": True, "gpus": gpus}
             if provider == "kaggle":
                 note = _kaggle_quota_note(state)
                 if note:
@@ -185,7 +208,7 @@ def _build_availability(
         availability[provider] = {
             "available": False,
             "reason": state.get("reason") or "unavailable",
-            "gpus": list(policy_mod.DEFAULT_GPUS[provider]),
+            "gpus": gpus,
         }
     return availability, warnings
 
@@ -197,11 +220,7 @@ def cmd_plan(argv: argparse.Namespace) -> int:
         print(f"invalid job: {exc}", file=sys.stderr)
         return 2
     if spec.needs_chain():
-        print(
-            "no placement: job exceeds the 12h single-session limit; "
-            "session chaining arrives in a later phase",
-            file=sys.stderr,
-        )
+        print(f"no placement: {policy_mod.CHAIN_MESSAGE}", file=sys.stderr)
         return 1
     exclude = tuple(
         name for name, blocked in (("colab", argv.no_colab), ("kaggle", argv.no_kaggle)) if blocked

@@ -102,14 +102,14 @@ def test_plan_calls_kaggle_quota_once(tmp_path, monkeypatch, capsys):
     assert len(calls) == 1
 
 
-def test_plan_tpu_colab_then_kaggle(tmp_path, monkeypatch, capsys):
+def test_plan_tpu_colab_only(tmp_path, monkeypatch, capsys):
     patch_providers(monkeypatch)
     config = write(tmp_path, "job.yaml", 'accelerator: tpu\nrun_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config)]) == 0
     assert "provider=colab machine=tpu" in capsys.readouterr().out
     patch_providers(monkeypatch, colab={"available": False, "reason": "no auth"})
-    assert main(["plan", "--config", str(config)]) == 0
-    assert "provider=kaggle machine=tpu" in capsys.readouterr().out
+    assert main(["plan", "--config", str(config)]) == 1
+    assert "tpu not offered" in capsys.readouterr().err
 
 
 def test_plan_a100_only_kaggle_not_offered(tmp_path, monkeypatch, capsys):

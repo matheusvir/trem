@@ -19,7 +19,7 @@ ACCELERATOR_MACHINE = {
 # Machines each provider can offer; static truth, probes only gate availability.
 DEFAULT_GPUS = {
     "colab": ["t4", "l4", "g4", "a100", "h100", "tpu"],
-    "kaggle": ["t4", "tpu"],
+    "kaggle": ["t4"],
 }
 
 

@@ -167,6 +167,8 @@ def build_kernel_dir(
     script = Path(script)
     if not script.is_file():
         raise AdapterError(f"script not found: {script}")
+    if machine == "tpu":
+        raise AdapterError("tpu is only available on colab")
     try:
         rendered = spec.run_cmd.format(seed=seed, out="/kaggle/working")
     except KeyError as exc:
@@ -198,8 +200,7 @@ def build_kernel_dir(
         "language": "python",
         "kernel_type": "script",
         "is_private": True,
-        "enable_gpu": machine not in ("cpu", "tpu"),
-        "enable_tpu": machine == "tpu",
+        "enable_gpu": machine != "cpu",
         "enable_internet": bool(spec.deps),
         "dataset_sources": [],
         "kernel_sources": [],

@@ -900,9 +900,9 @@ def test_stop_colab_run_without_session(tmp_path, monkeypatch, capsys):
     ledger.update(runs, run.id, status="running")
     calls = []
     monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv))
-    assert main(["stop", run.id, "--runs-dir", str(runs)]) == 1
-    assert calls == []
-    assert "no session" in capsys.readouterr().err
+    assert main(["stop", run.id, "--runs-dir", str(runs)]) == 0
+    assert calls == [["colab", "stop", "-s", run.id]]
+    assert run.id in capsys.readouterr().out
 
 
 def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):

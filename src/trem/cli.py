@@ -656,15 +656,13 @@ def cmd_stop(argv: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 0
-    if not run.remote_ref:
-        print("run has no session recorded; nothing to stop", file=sys.stderr)
-        return 1
+    session = run.remote_ref or run.id
     try:
-        base_mod.run_step(colab_mod.build_stop_step(run.remote_ref).argv)
+        base_mod.run_step(colab_mod.build_stop_step(session).argv)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"session {run.remote_ref} stopped")
+    print(f"session {session} stopped")
     return 0
 
 

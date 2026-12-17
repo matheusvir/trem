@@ -127,8 +127,7 @@ def test_plan_a100_only_kaggle_not_offered(tmp_path, monkeypatch, capsys):
     config = write(
         tmp_path,
         "job.yaml",
-        "accelerator: gpu-a100\nvram_gb: 40\nsize: light\n"
-        'run_cmd: "python t.py --seed {seed}"\n',
+        'accelerator: gpu-a100\nvram_gb: 40\nsize: light\nrun_cmd: "python t.py --seed {seed}"\n',
     )
     assert main(["plan", "--config", str(config)]) == 1
     err = capsys.readouterr().err

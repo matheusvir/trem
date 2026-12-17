@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -6,6 +7,13 @@ import trem.cli as cli_mod
 from trem import ledger
 from trem.adapters.base import AdapterError
 from trem.cli import main
+
+
+@pytest.fixture(autouse=True)
+def _fast_tool_probe(monkeypatch):
+    # The real colab/kaggle binaries can be slow to start; tool capture is
+    # covered in test_manifest. Git capture stays real here.
+    monkeypatch.setattr(cli_mod.manifest_mod, "_first_line", lambda argv: "unknown")
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +47,8 @@ def project(tmp_path):
     (tmp_path / "train.py").write_text("print('hi')\n")
     config = tmp_path / "job.yaml"
     config.write_text(
-        'accelerator: none\nartifacts: ["metrics.json"]\nrun_cmd: "python train.py --seed {seed}"\n'
+        'accelerator: none\nsize: light\nartifacts: ["metrics.json"]\n'
+        'run_cmd: "python train.py --seed {seed}"\n'
     )
     return config
 
@@ -110,6 +119,108 @@ def test_run_rejects_long_before_probing(tmp_path, monkeypatch, capsys):
     assert "size: light" in err
 
 
+def test_manifest_failure_does_not_abort_colab_run(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv) or None
+    )
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    assert any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    assert "manifest not written" in capsys.readouterr().err
+
+
+def test_manifest_type_error_does_not_abort_colab_run(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv) or None
+    )
+
+    def boom(*args, **kwargs):
+        raise TypeError("argument after ** must be a mapping")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    assert any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    assert "manifest not written" in capsys.readouterr().err
+
+
+def test_create_failure_is_exit_2(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.ledger_mod, "create", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert "cannot create run" in capsys.readouterr().err
+    assert not runs.exists()
+
+
 def test_run_needs_yes(tmp_path, capsys):
     config = project(tmp_path)
     assert (
@@ -151,6 +262,80 @@ def test_run_missing_binary_fails_closed(tmp_path, monkeypatch, capsys):
     assert "binary not found" in err
 
 
+def test_run_bad_placeholder_fails_before_ledger(tmp_path, capsys):
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_text('run_cmd: "python train.py --seed {seed} {}"\n')
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert not runs.exists()
+    err = capsys.readouterr().err
+    assert "placeholder" in err
+    assert "Traceback" not in err
+
+
+def test_run_non_utf8_config_is_exit_2(tmp_path, capsys):
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_bytes(b"\xff\xfe\x00")
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert not runs.exists()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_fetch_missing_config_is_exit_2(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    ledger.update(runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}")
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(tmp_path / "missing.yaml"),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert "Traceback" not in capsys.readouterr().err
+
+
 def test_run_provider_kaggle_skips_colab_probe(tmp_path, monkeypatch, capsys):
     colab_calls = []
 
@@ -162,7 +347,7 @@ def test_run_provider_kaggle_skips_colab_probe(tmp_path, monkeypatch, capsys):
     kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     config = project(tmp_path)
     runs = tmp_path / "runs"
@@ -193,7 +378,7 @@ def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     assert (
@@ -227,7 +412,7 @@ def test_run_marks_kernel_error_failed(tmp_path, monkeypatch, capsys):
     kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "KernelWorkerStatus.ERROR")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.ERROR")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     assert (
@@ -253,6 +438,46 @@ def test_run_marks_kernel_error_failed(tmp_path, monkeypatch, capsys):
     run = ledger.load(runs, run_id)
     assert run.status == "failed"
     assert (runs / run_id / "manifest.json").exists()
+
+
+def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    kaggle_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+
+    def timeout(ref, **kw):
+        raise cli_mod.kaggle_mod.WaitTimeout("KernelWorkerStatus.RUNNING still queued")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", timeout)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 124
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "running"
+    assert not (runs / run_id / "manifest.json").exists()
+    err = capsys.readouterr().err
+    assert "trem fetch" in err
+    assert run_id in err
+    assert "last status: KernelWorkerStatus.RUNNING still queued" in err
 
 
 def test_run_failure_marks_failed(tmp_path, monkeypatch):
@@ -412,7 +637,7 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     fetched = []
     monkeypatch.setattr(
         cli_mod.kaggle_mod, "fetch", lambda ref, out: fetched.append((ref, str(out)))
@@ -449,7 +674,7 @@ def test_partial_artifacts_still_finish(tmp_path, monkeypatch, capsys):
     (tmp_path / "train.py").write_text("print('hi')\n")
     config = tmp_path / "job.yaml"
     config.write_text(
-        'accelerator: none\nartifacts: ["a.json", "b.json"]\n'
+        'accelerator: none\nsize: light\nartifacts: ["a.json", "b.json"]\n'
         'run_cmd: "python train.py --seed {seed}"\n'
     )
     calls = []
@@ -680,7 +905,7 @@ def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
     kaggle_up(monkeypatch)
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     main(
@@ -710,6 +935,109 @@ def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
 def test_stop_unknown_run(tmp_path, capsys):
     assert main(["stop", "nope", "--runs-dir", str(tmp_path / "runs")]) == 1
     assert "unknown run" in capsys.readouterr().err
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+
+
+def test_run_captures_git_env_at_dispatch(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "train.py").write_text("print('hi')\n")
+    (repo / "job.yaml").write_text('size: light\nrun_cmd: "python train.py --seed {seed}"\n')
+    _git(repo, "init")
+    _git(repo, "add", ".")
+    _git(
+        repo,
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "base",
+    )
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    colab_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    runs = tmp_path / "runs"
+    args = [
+        "run",
+        "--config",
+        str(repo / "job.yaml"),
+        "--script",
+        str(repo / "train.py"),
+        "--seed",
+        "7",
+        "--yes",
+        "--runs-dir",
+        str(runs),
+    ]
+
+    (repo / "train.py").write_text("print('dirty')\n")
+    before = {p.name for p in runs.iterdir()} if runs.exists() else set()
+    assert main(args) == 0
+    dirty_id = ({p.name for p in runs.iterdir()} - before).pop()
+    dirty = json.loads((runs / dirty_id / "manifest.json").read_text())
+    assert dirty["git_sha"] == head
+    assert dirty["git_dirty"] is True
+    assert set(dirty["tools"]) == {"trem", "colab", "kaggle"}
+
+    _git(repo, "checkout", "--", "train.py")
+    before = {p.name for p in runs.iterdir()}
+    assert main(args) == 0
+    clean_id = ({p.name for p in runs.iterdir()} - before).pop()
+    clean = json.loads((runs / clean_id / "manifest.json").read_text())
+    assert clean["git_sha"] == head
+    assert clean["git_dirty"] is False
+
+
+def test_fetch_keeps_stored_env_fields(tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
+    run = ledger.create(
+        runs,
+        spec_hash="x",
+        seed=1,
+        provider="colab",
+        machine="cpu",
+        git_sha="feedface",
+        git_dirty=True,
+        tool_versions={"trem": "0.0.1", "colab": "unknown", "kaggle": "unknown"},
+    )
+    ledger.update(runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}")
+    config = tmp_path / "job.yaml"
+    config.write_text('size: light\nrun_cmd: "python train.py --seed {seed}"\n')
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    out = tmp_path / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    data = json.loads((out / "manifest.json").read_text())
+    assert data["git_sha"] == "feedface"
+    assert data["git_dirty"] is True
+    assert data["tools"] == {"trem": "0.0.1", "colab": "unknown", "kaggle": "unknown"}
 
 
 def test_missing_config(tmp_path, capsys):

@@ -18,6 +18,16 @@ from trem.adapters import kaggle as kaggle_mod
 from trem.adapters.base import AdapterError
 
 
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from exc
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="trem",
@@ -65,6 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--yes", action="store_true", help="Confirm the plan.")
     p_run.add_argument("--provider", choices=["colab", "kaggle"])
     p_run.add_argument("--keep", action="store_true", help="Keep the VM after collecting.")
+    p_run.add_argument(
+        "--wait-timeout",
+        type=_positive_int,
+        default=43200,
+        help="Sleep budget in seconds before giving up waiting (default 43200).",
+    )
     p_run.add_argument("--runs-dir", default="runs")
     p_run.set_defaults(func=cmd_run)
 
@@ -114,13 +130,24 @@ def cmd_doctor(argv: argparse.Namespace) -> int:
 
 
 def cmd_analyze(argv: argparse.Namespace) -> int:
-    result = analyze_mod.analyze_script(argv.script)
+    try:
+        result = analyze_mod.analyze_script(argv.script)
+    except FileNotFoundError:
+        print(f"script not found: {argv.script}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read script: {exc}", file=sys.stderr)
+        return 2
     print(f"kind={result.kind} confidence={result.confidence}")
     for reason in result.reasons:
         print(f"- {reason}")
     if argv.draft:
         raw = analyze_mod.draft_job(argv.script)
-        job_mod.dump(argv.draft, raw)
+        try:
+            job_mod.dump(argv.draft, raw)
+        except (job_mod.JobError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(f"draft written to {argv.draft} (confirm before use)")
     return 0
 
@@ -258,9 +285,9 @@ def cmd_plan(argv: argparse.Namespace) -> int:
 def cmd_job_init(argv: argparse.Namespace) -> int:
     try:
         job_mod.write_skeleton(argv.path)
-    except job_mod.JobError as exc:
+    except (job_mod.JobError, OSError) as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 2
     print(f"skeleton written to {argv.path}")
     return 0
 
@@ -308,16 +335,42 @@ def cmd_run(argv: argparse.Namespace) -> int:
         return 1
     runs_dir = _Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
-    run = ledger_mod.create(
-        runs_dir,
-        spec_hash=spec_hash,
-        seed=argv.seed,
-        provider=placement.provider,
-        machine=placement.machine,
-    )
+    # Capture git/tool state before dispatch so a commit or edit during the run
+    # cannot be misrecorded, and the manifest is stable across fetches.
+    env = manifest_mod.capture_env(_Path(argv.script).resolve().parent)
+    try:
+        run = ledger_mod.create(
+            runs_dir,
+            spec_hash=spec_hash,
+            seed=argv.seed,
+            provider=placement.provider,
+            machine=placement.machine,
+            git_sha=env["git_sha"],
+            git_dirty=env["git_dirty"],
+            tool_versions=env["tool_versions"],
+        )
+    except (OSError, RuntimeError) as exc:
+        print(f"cannot create run: {exc}", file=sys.stderr)
+        return 2
     if placement.provider == "kaggle":
         return _run_kaggle(argv, spec, placement, run)
     return _run_colab(argv, spec, placement, run)
+
+
+def _safe_update(runs_dir, run_id, **fields) -> None:
+    """Record ledger state; a corrupt/unwritable ledger must not kill a run."""
+    try:
+        ledger_mod.update(runs_dir, run_id, **fields)
+    except (ledger_mod.CorruptRun, OSError) as exc:
+        print(f"warning: cannot record run outcome: {exc}", file=sys.stderr)
+
+
+def _load_run_or(runs_dir, run_id, fallback):
+    """Fresh ledger load for the manifest, falling back to the in-memory run."""
+    try:
+        return ledger_mod.load(runs_dir, run_id)
+    except (ledger_mod.CorruptRun, OSError, ValueError):
+        return fallback
 
 
 def _run_colab(argv, spec, placement, run) -> int:
@@ -330,12 +383,11 @@ def _run_colab(argv, spec, placement, run) -> int:
             spec, placement.machine, script=argv.script, seed=argv.seed, session=run.id
         )
     except AdapterError as exc:
-        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         print(str(exc), file=sys.stderr)
         return 1
-    ledger_mod.update(
-        runs_dir, run.id, remote_ref=run.id, remote_dir=seq.remote_dir, status="running"
-    )
+    run.remote_ref = run.id
+    _safe_update(runs_dir, run.id, remote_ref=run.id, remote_dir=seq.remote_dir, status="running")
     try:
         _execute(seq.steps)
         collect = colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir)
@@ -347,7 +399,7 @@ def _run_colab(argv, spec, placement, run) -> int:
         print(str(exc), file=sys.stderr)
         if not argv.keep:
             _best_effort_stop(run.id)
-        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         return 1
     if spec.artifacts and not landed:
         print(
@@ -358,15 +410,18 @@ def _run_colab(argv, spec, placement, run) -> int:
     # Manifest write and final stop are still interruptible: a Ctrl-C here must
     # not leave the VM running behind a traceback, and must not touch the ledger.
     try:
-        manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=landed)
+        try:
+            manifest_mod.write(run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=landed)
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"warning: manifest not written: {exc}", file=sys.stderr)
         if not argv.keep:
             try:
                 base_mod.run_step(colab_mod.build_stop_step(run.id).argv)
             except AdapterError as exc:
                 print(str(exc), file=sys.stderr)
-                ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+                _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
                 return 1
-        ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
+        _safe_update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
     except KeyboardInterrupt:
         return _interrupt_exit(run.id, keep=argv.keep)
     print(f"run {run.id} done in {run_dir}")
@@ -390,28 +445,44 @@ def _run_kaggle(argv, spec, placement, run) -> int:
             username=None,
         )
     except AdapterError as exc:
-        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         print(str(exc), file=sys.stderr)
         return 1
-    ledger_mod.update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
+    run.remote_ref = bundle["ref"]
+    _safe_update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
     try:
         kaggle_mod.push(kernel_dir)
-        final = kaggle_mod.wait(bundle["ref"])
+        final = kaggle_mod.wait(bundle["ref"], timeout_s=argv.wait_timeout)
         _ensure_local_dirs(run_dir, spec.artifacts)
         kaggle_mod.fetch(bundle["ref"], run_dir)
+    except kaggle_mod.WaitTimeout as exc:
+        tail = exc.last_output.strip()[-200:]
+        detail = f" last status: {tail}" if tail else ""
+        print(
+            f"wait timed out; run {run.id} stays running. Resume with "
+            f"'trem status {run.id}' and 'trem fetch {run.id} --config {argv.config}'."
+            f"{detail}",
+            file=sys.stderr,
+        )
+        return 124
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
-        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         return 1
     except KeyboardInterrupt:
         print("interrupted; run stays marked running, fetch it later", file=sys.stderr)
         return 130
-    manifest_mod.write(run_dir, run=ledger_mod.load(runs_dir, run.id), artifacts=spec.artifacts)
+    try:
+        manifest_mod.write(
+            run_dir, run=_load_run_or(runs_dir, run.id, run), artifacts=spec.artifacts
+        )
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"warning: manifest not written: {exc}", file=sys.stderr)
     if not kaggle_mod.succeeded(final):
         print(f"kernel failed remotely: {final.strip()[-200:]}", file=sys.stderr)
-        ledger_mod.update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         return 1
-    ledger_mod.update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
+    _safe_update(runs_dir, run.id, status="done", finished_at=ledger_mod.now())
     print(f"run {run.id} done in {run_dir} ({final.strip()[-80:]})")
     return 0
 
@@ -521,7 +592,7 @@ def cmd_quota(argv: argparse.Namespace) -> int:
 def cmd_status(argv: argparse.Namespace) -> int:
     try:
         run = ledger_mod.load(argv.runs_dir, argv.run_id)
-    except (OSError, TypeError, KeyError) as exc:
+    except (OSError, TypeError, KeyError, ValueError) as exc:
         print(f"unknown run: {argv.run_id} ({exc})", file=sys.stderr)
         return 1
     print(f"run={run.id} status={run.status} provider={run.provider} machine={run.machine}")
@@ -535,7 +606,7 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
 
     try:
         run = ledger_mod.load(argv.runs_dir, argv.run_id)
-    except (OSError, TypeError, KeyError) as exc:
+    except (OSError, TypeError, KeyError, ValueError) as exc:
         print(f"unknown run: {argv.run_id} ({exc})", file=sys.stderr)
         return 1
     try:
@@ -576,7 +647,7 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
 def cmd_stop(argv: argparse.Namespace) -> int:
     try:
         run = ledger_mod.load(argv.runs_dir, argv.run_id)
-    except (OSError, TypeError, KeyError) as exc:
+    except (OSError, TypeError, KeyError, ValueError) as exc:
         print(f"unknown run: {argv.run_id} ({exc})", file=sys.stderr)
         return 1
     if run.provider == "kaggle":

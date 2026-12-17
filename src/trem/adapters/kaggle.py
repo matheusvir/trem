@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -171,7 +172,7 @@ def build_kernel_dir(
         raise AdapterError("tpu is only available on colab")
     try:
         rendered = spec.run_cmd.format(seed=seed, out="/kaggle/working")
-    except KeyError as exc:
+    except (KeyError, IndexError, ValueError) as exc:
         raise AdapterError(f"run_cmd has unknown placeholder {exc}; use {{seed}} and {{out}}")
     import shlex
 
@@ -245,24 +246,54 @@ def fetch(ref: str, out_dir: str | Path, runner=None) -> None:
     run(_base() + ["kernels", "output", ref, "-p", str(out)])
 
 
+TERMINAL_TOKENS = {"COMPLETE", "ERROR", "CANCELLED"}
+_STATUS_RE = re.compile(r"KernelWorkerStatus[.:]\s*(\w+)")
+
+
+def _status_token(stdout: str) -> str | None:
+    matches = _STATUS_RE.findall(stdout)
+    return matches[-1].upper() if matches else None
+
+
 def finished(stdout: str) -> bool:
-    lowered = stdout.lower()
-    return any(word in lowered for word in ("complete", "error", "failed", "cancelled"))
+    """True only when the parsed status token is terminal."""
+    return _status_token(stdout) in TERMINAL_TOKENS
 
 
 def succeeded(stdout: str) -> bool:
-    """Terminal output counts as success only when it says complete."""
-    return "complete" in stdout.lower()
+    """Terminal output counts as success only when the token is COMPLETE."""
+    return _status_token(stdout) == "COMPLETE"
 
 
-def wait(ref: str, *, interval: int = 60, _poll=None, _sleep=None) -> str:
-    """Poll until the kernel reaches a terminal state. Returns final output."""
+class WaitTimeout(TimeoutError):
+    """The kernel stayed non-terminal for the whole wait budget."""
+
+    def __init__(self, last_output: str):
+        super().__init__(last_output)
+        self.last_output = last_output
+
+
+def wait(
+    ref: str,
+    *,
+    interval: int = 60,
+    timeout_s: int = 43200,
+    _poll=None,
+    _sleep=None,
+) -> str:
+    """Poll until terminal; elapsed is accumulated sleeps, not wall clock."""
     import time
 
     poll = _poll or live_status
     sleep = _sleep or time.sleep
+    # A non-positive interval would never advance elapsed; keep the ceiling reachable.
+    interval = max(1, interval)
+    elapsed = 0
     while True:
         out = poll(ref)
         if finished(out):
             return out
+        if elapsed >= timeout_s:
+            raise WaitTimeout(out)
         sleep(interval)
+        elapsed += interval

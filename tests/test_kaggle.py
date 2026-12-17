@@ -133,6 +133,22 @@ def test_bundle_missing_script_rejected(tmp_path):
         )
 
 
+def test_build_kernel_dir_bad_placeholder_is_adapter_error(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    spec = job.JobSpec(run_cmd="python train.py --seed {seed} {}")
+    with pytest.raises(AdapterError, match="placeholder"):
+        kaggle.build_kernel_dir(
+            spec,
+            "cpu",
+            script=script,
+            seed=1,
+            session="s",
+            kernel_dir=tmp_path / "k",
+            username=None,
+        )
+
+
 def test_probe_logged_in(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
     assert kaggle.probe(_local=lambda: True, _live=lambda: True) == {"available": True}
@@ -157,24 +173,122 @@ def test_probe_missing_binary(monkeypatch):
     assert kaggle.probe()["available"] is False
 
 
-def test_finished_keywords():
-    assert kaggle.finished("KernelWorkerStatus: COMPLETE")
-    assert kaggle.finished("error")
-    assert not kaggle.finished("running")
+def test_complete_token_is_terminal_success():
+    out = 'Kernel has status "KernelWorkerStatus.COMPLETE"'
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
 
 
-def test_succeeded_needs_complete():
-    assert kaggle.succeeded('has status "KernelWorkerStatus.COMPLETE"')
-    assert not kaggle.succeeded('has status "KernelWorkerStatus.ERROR"')
-    assert not kaggle.succeeded("still running")
+def test_error_token_wins_over_completed_elsewhere():
+    out = "KernelWorkerStatus.ERROR\nNote: pip install completed\n"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is False
+
+
+def test_running_with_error_warning_is_not_terminal():
+    out = "KernelWorkerStatus.RUNNING\nwarning: error in a log line\n"
+    assert kaggle.finished(out) is False
+    assert kaggle.succeeded(out) is False
+
+
+def test_cancelled_token_is_terminal_but_not_success():
+    out = "KernelWorkerStatus.CANCELLED\n"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is False
+
+
+def test_missing_token_is_not_terminal():
+    out = "still running, no status line yet\n"
+    assert kaggle.finished(out) is False
+    assert kaggle.succeeded(out) is False
+
+
+def test_colon_status_form_still_parses():
+    out = "KernelWorkerStatus: COMPLETE"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
+
+
+def test_lowercase_token_is_normalized():
+    out = "KernelWorkerStatus.complete"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
+
+
+def test_last_status_token_wins_over_stale_running():
+    out = "KernelWorkerStatus.RUNNING\nKernelWorkerStatus.COMPLETE\n"
+    assert kaggle.finished(out) is True
+    assert kaggle.succeeded(out) is True
+
+
+def test_stale_complete_does_not_win_over_current_running():
+    out = "KernelWorkerStatus.COMPLETE\nKernelWorkerStatus.RUNNING\n"
+    assert kaggle.finished(out) is False
+    assert kaggle.succeeded(out) is False
 
 
 def test_wait_polls_until_terminal():
     seen = []
-    polls = iter(["running", "running", "COMPLETE"])
+    polls = iter(
+        [
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.COMPLETE",
+        ]
+    )
     out = kaggle.wait("u/s", _poll=lambda ref: next(polls), _sleep=seen.append, interval=60)
-    assert out == "COMPLETE"
+    assert out == "KernelWorkerStatus.COMPLETE"
     assert seen == [60, 60]
+
+
+def test_wait_times_out_after_accumulated_intervals():
+    polls = []
+    sleeps = []
+
+    def poll(ref):
+        polls.append(ref)
+        return "KernelWorkerStatus.RUNNING"
+
+    with pytest.raises(kaggle.WaitTimeout) as excinfo:
+        kaggle.wait("u/s", interval=10, timeout_s=30, _poll=poll, _sleep=sleeps.append)
+    assert len(polls) == 4
+    assert sleeps == [10, 10, 10]
+    assert excinfo.value.last_output == "KernelWorkerStatus.RUNNING"
+    assert isinstance(excinfo.value, TimeoutError)
+
+
+def test_wait_zero_interval_still_reaches_timeout():
+    polls = []
+    sleeps = []
+
+    def poll(ref):
+        polls.append(ref)
+        return "KernelWorkerStatus.RUNNING"
+
+    with pytest.raises(kaggle.WaitTimeout):
+        kaggle.wait("u/s", interval=0, timeout_s=30, _poll=poll, _sleep=sleeps.append)
+    assert len(polls) == 31
+    assert sleeps == [1] * 30
+
+
+def test_wait_terminal_does_not_sleep_past_it():
+    seen = []
+    polls = iter(
+        [
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.COMPLETE",
+        ]
+    )
+    out = kaggle.wait(
+        "u/s",
+        interval=10,
+        timeout_s=30,
+        _poll=lambda ref: next(polls),
+        _sleep=seen.append,
+    )
+    assert out == "KernelWorkerStatus.COMPLETE"
+    assert seen == [10, 10]
 
 
 def test_push_uses_kernels_push(tmp_path):

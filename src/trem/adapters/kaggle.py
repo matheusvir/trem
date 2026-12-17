@@ -172,8 +172,8 @@ def build_kernel_dir(
         raise AdapterError("tpu is only available on colab")
     try:
         rendered = spec.run_cmd.format(seed=seed, out="/kaggle/working")
-    except (KeyError, IndexError, ValueError) as exc:
-        raise AdapterError(f"run_cmd has unknown placeholder {exc}; use {{seed}} and {{out}}")
+    except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
+        raise AdapterError(f"run_cmd has unknown placeholder {exc!r}; use {{seed}} and {{out}}")
     import shlex
 
     tokens = shlex.split(rendered)

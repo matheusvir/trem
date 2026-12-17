@@ -85,6 +85,8 @@ def test_invalid_rejected(tmp_path, body):
         "python train.py --seed {seed} {}",
         "python train.py --seed {seed} --lr {lr}",
         "python train.py --seed {seed} --bad {",
+        "python train.py --seed {seed} --x {out.foo}",
+        "python train.py --seed {seed} --x {seed[0]}",
     ],
 )
 def test_run_cmd_bad_placeholder_rejected(cmd):

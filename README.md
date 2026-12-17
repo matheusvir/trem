@@ -70,6 +70,9 @@ run 20261209-030727-856d done in runs/20261209-030727-856d
 Artifacts land in `runs/<run-id>/out/` next to the manifest (seed, git
 sha, machine). The same seed on either provider gives the same accuracy.
 
+Add `runs/` to your `.gitignore`: the ledger's own files would otherwise
+make every manifest report `git_dirty: true`.
+
 ## The job file
 
 Everything `trem` needs to know lives in `job.yaml`, next to your

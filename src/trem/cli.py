@@ -172,6 +172,7 @@ def _build_availability(
     strict: bool = False,
     only: str | None = None,
     exclude: tuple[str, ...] = (),
+    probe_versions: dict | None = None,
 ) -> tuple[dict, list[str]]:
     """Probe the selected providers once and build a policy availability dict.
 
@@ -216,6 +217,8 @@ def _build_availability(
                     state = merged
         else:
             state = colab_mod.probe()
+            if probe_versions is not None and state.get("version"):
+                probe_versions["colab"] = state["version"]
         gpus = list(policy_mod.DEFAULT_GPUS[provider])
         if state.get("missing_binary"):
             if strict:
@@ -325,7 +328,10 @@ def cmd_run(argv: argparse.Namespace) -> int:
     if not _Path(argv.script).is_file():
         print(f"script not found: {argv.script}", file=sys.stderr)
         return 2
-    availability, warnings = _build_availability(False, strict=True, only=argv.provider)
+    probe_versions: dict = {}
+    availability, warnings = _build_availability(
+        False, strict=True, only=argv.provider, probe_versions=probe_versions
+    )
     for warning in warnings:
         print(warning, file=sys.stderr)
     try:
@@ -337,7 +343,10 @@ def cmd_run(argv: argparse.Namespace) -> int:
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
     # Capture git/tool state before dispatch so a commit or edit during the run
     # cannot be misrecorded, and the manifest is stable across fetches.
-    env = manifest_mod.capture_env(_Path(argv.script).resolve().parent)
+    env = manifest_mod.capture_env(
+        _Path(argv.script).resolve().parent,
+        colab_version=probe_versions.get("colab"),
+    )
     try:
         run = ledger_mod.create(
             runs_dir,

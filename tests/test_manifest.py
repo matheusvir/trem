@@ -54,3 +54,29 @@ def test_capture_env_outside_repo(tmp_path, monkeypatch):
     assert env["git_sha"] == "unknown"
     assert env["git_dirty"] is None
     assert set(env["tool_versions"]) == {"trem", "colab", "kaggle"}
+
+
+def test_capture_env_uses_given_colab_version(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_first_line(argv):
+        calls.append(argv)
+        return "unknown"
+
+    monkeypatch.setattr(manifest, "_first_line", fake_first_line)
+    monkeypatch.setenv("TREM_COLAB_BIN", "colab")
+    monkeypatch.setenv("TREM_KAGGLE_BIN", "kaggle")
+    env = manifest.capture_env(tmp_path, colab_version="Version: 1.2.3")
+    assert env["tool_versions"]["colab"] == "Version: 1.2.3"
+    assert calls == [["kaggle", "--version"]]
+    assert all(argv[0] != "colab" for argv in calls)
+
+
+def test_capture_env_ignores_malformed_colab_args(tmp_path, monkeypatch):
+    monkeypatch.setenv("TREM_COLAB_ARGS", '"--x')
+    monkeypatch.setattr(manifest, "_run", lambda argv, cwd: None)
+    env = manifest.capture_env(tmp_path)
+    assert set(env["tool_versions"]) == {"trem", "colab", "kaggle"}
+    assert env["tool_versions"]["colab"] == "unknown"
+    assert env["git_sha"] == "unknown"
+    assert env["git_dirty"] is None

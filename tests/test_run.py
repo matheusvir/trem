@@ -448,8 +448,10 @@ def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
 
     def timeout(ref, **kw):
+        seen.append(kw)
         raise cli_mod.kaggle_mod.WaitTimeout("KernelWorkerStatus.RUNNING still queued")
 
+    seen = []
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", timeout)
     runs = tmp_path / "runs"
     assert (
@@ -465,12 +467,15 @@ def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
                 "--yes",
                 "--provider",
                 "kaggle",
+                "--wait-timeout",
+                "5",
                 "--runs-dir",
                 str(runs),
             ]
         )
         == 124
     )
+    assert seen and seen[0].get("timeout_s") == 5
     run_id = next(p for p in runs.iterdir() if p.is_dir()).name
     assert ledger.load(runs, run_id).status == "running"
     assert not (runs / run_id / "manifest.json").exists()

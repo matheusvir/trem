@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -6,6 +7,13 @@ import trem.cli as cli_mod
 from trem import ledger
 from trem.adapters.base import AdapterError
 from trem.cli import main
+
+
+@pytest.fixture(autouse=True)
+def _fast_tool_probe(monkeypatch):
+    # The real colab/kaggle binaries can be slow to start; tool capture is
+    # covered in test_manifest. Git capture stays real here.
+    monkeypatch.setattr(cli_mod.manifest_mod, "_first_line", lambda argv: "unknown")
 
 
 def colab_up(monkeypatch):
@@ -801,6 +809,109 @@ def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
 def test_stop_unknown_run(tmp_path, capsys):
     assert main(["stop", "nope", "--runs-dir", str(tmp_path / "runs")]) == 1
     assert "unknown run" in capsys.readouterr().err
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+
+
+def test_run_captures_git_env_at_dispatch(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "train.py").write_text("print('hi')\n")
+    (repo / "job.yaml").write_text('size: light\nrun_cmd: "python train.py --seed {seed}"\n')
+    _git(repo, "init")
+    _git(repo, "add", ".")
+    _git(
+        repo,
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "base",
+    )
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    colab_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    runs = tmp_path / "runs"
+    args = [
+        "run",
+        "--config",
+        str(repo / "job.yaml"),
+        "--script",
+        str(repo / "train.py"),
+        "--seed",
+        "7",
+        "--yes",
+        "--runs-dir",
+        str(runs),
+    ]
+
+    (repo / "train.py").write_text("print('dirty')\n")
+    before = {p.name for p in runs.iterdir()} if runs.exists() else set()
+    assert main(args) == 0
+    dirty_id = ({p.name for p in runs.iterdir()} - before).pop()
+    dirty = json.loads((runs / dirty_id / "manifest.json").read_text())
+    assert dirty["git_sha"] == head
+    assert dirty["git_dirty"] is True
+    assert set(dirty["tools"]) == {"trem", "colab", "kaggle"}
+
+    _git(repo, "checkout", "--", "train.py")
+    before = {p.name for p in runs.iterdir()}
+    assert main(args) == 0
+    clean_id = ({p.name for p in runs.iterdir()} - before).pop()
+    clean = json.loads((runs / clean_id / "manifest.json").read_text())
+    assert clean["git_sha"] == head
+    assert clean["git_dirty"] is False
+
+
+def test_fetch_keeps_stored_env_fields(tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
+    run = ledger.create(
+        runs,
+        spec_hash="x",
+        seed=1,
+        provider="colab",
+        machine="cpu",
+        git_sha="feedface",
+        git_dirty=True,
+        tool_versions={"trem": "0.0.1", "colab": "unknown", "kaggle": "unknown"},
+    )
+    ledger.update(runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}")
+    config = tmp_path / "job.yaml"
+    config.write_text('size: light\nrun_cmd: "python train.py --seed {seed}"\n')
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: None)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    out = tmp_path / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    data = json.loads((out / "manifest.json").read_text())
+    assert data["git_sha"] == "feedface"
+    assert data["git_dirty"] is True
+    assert data["tools"] == {"trem": "0.0.1", "colab": "unknown", "kaggle": "unknown"}
 
 
 def test_missing_config(tmp_path, capsys):

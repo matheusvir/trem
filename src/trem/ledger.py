@@ -6,7 +6,7 @@ import json
 import os
 import secrets
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,6 +29,9 @@ class Run:
     status: str = "queued"
     submitted_at: str = ""
     finished_at: str = ""
+    git_sha: str = "unknown"
+    git_dirty: bool | None = None
+    tool_versions: dict = field(default_factory=dict)
 
 
 def now() -> str:
@@ -46,6 +49,9 @@ def create(
     seed: int,
     provider: str,
     machine: str,
+    git_sha: str = "unknown",
+    git_dirty: bool | None = None,
+    tool_versions: dict | None = None,
 ) -> Run:
     base = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-")
     for attempt in range(10):
@@ -64,6 +70,9 @@ def create(
             provider=provider,
             machine=machine,
             submitted_at=_now(),
+            git_sha=git_sha,
+            git_dirty=git_dirty,
+            tool_versions=dict(tool_versions or {}),
         )
         _write(runs_dir, run)
         return run

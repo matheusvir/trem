@@ -224,6 +224,9 @@ def cmd_run(argv: argparse.Namespace) -> int:
         return 1
     runs_dir = _Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
+    # Capture git/tool state before dispatch so a commit or edit during the run
+    # cannot be misrecorded, and the manifest is stable across fetches.
+    env = manifest_mod.capture_env(_Path(argv.script).resolve().parent)
     try:
         run = ledger_mod.create(
             runs_dir,
@@ -231,6 +234,9 @@ def cmd_run(argv: argparse.Namespace) -> int:
             seed=argv.seed,
             provider=placement.provider,
             machine=placement.machine,
+            git_sha=env["git_sha"],
+            git_dirty=env["git_dirty"],
+            tool_versions=env["tool_versions"],
         )
     except (OSError, RuntimeError) as exc:
         print(f"cannot create run: {exc}", file=sys.stderr)

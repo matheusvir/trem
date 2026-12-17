@@ -149,7 +149,7 @@ def validate(raw: dict) -> JobSpec:
         raise JobError("run_cmd must contain a {seed} placeholder")
     try:
         run_cmd.format(seed=0, out="out")
-    except (KeyError, IndexError, ValueError) as exc:
+    except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
         raise JobError(
             f"run_cmd has invalid placeholder ({exc}); allowed placeholders are "
             "{seed} and {out}, and literal braces need {{ }} doubling"

@@ -167,11 +167,27 @@ def _kaggle_quota_note(quota: dict) -> str | None:
     return None
 
 
+def _colab_quota_note(quota: dict) -> str | None:
+    """Warn-only: an exhausted compute-unit balance does not remove the provider."""
+    if not quota.get("available"):
+        return None
+    balance = quota.get("balance_cu")
+    if balance is None:
+        return None
+    try:
+        if float(balance) <= 0:
+            return "colab compute-unit balance exhausted"
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def _build_availability(
     offline: bool = False,
     strict: bool = False,
     only: str | None = None,
     exclude: tuple[str, ...] = (),
+    probe_versions: dict | None = None,
 ) -> tuple[dict, list[str]]:
     """Probe the selected providers once and build a policy availability dict.
 
@@ -216,6 +232,8 @@ def _build_availability(
                     state = merged
         else:
             state = colab_mod.probe()
+            if probe_versions is not None and state.get("version"):
+                probe_versions["colab"] = state["version"]
         gpus = list(policy_mod.DEFAULT_GPUS[provider])
         if state.get("missing_binary"):
             if strict:
@@ -234,6 +252,10 @@ def _build_availability(
             availability[provider] = {"available": True, "gpus": gpus}
             if provider == "kaggle":
                 note = _kaggle_quota_note(state)
+                if note:
+                    warnings.append(note)
+            elif provider == "colab":
+                note = _colab_quota_note(colab_mod.quota())
                 if note:
                     warnings.append(note)
             continue
@@ -325,7 +347,10 @@ def cmd_run(argv: argparse.Namespace) -> int:
     if not _Path(argv.script).is_file():
         print(f"script not found: {argv.script}", file=sys.stderr)
         return 2
-    availability, warnings = _build_availability(False, strict=True, only=argv.provider)
+    probe_versions: dict = {}
+    availability, warnings = _build_availability(
+        False, strict=True, only=argv.provider, probe_versions=probe_versions
+    )
     for warning in warnings:
         print(warning, file=sys.stderr)
     try:
@@ -337,7 +362,10 @@ def cmd_run(argv: argparse.Namespace) -> int:
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
     # Capture git/tool state before dispatch so a commit or edit during the run
     # cannot be misrecorded, and the manifest is stable across fetches.
-    env = manifest_mod.capture_env(_Path(argv.script).resolve().parent)
+    env = manifest_mod.capture_env(
+        _Path(argv.script).resolve().parent,
+        colab_version=probe_versions.get("colab"),
+    )
     try:
         run = ledger_mod.create(
             runs_dir,
@@ -656,15 +684,13 @@ def cmd_stop(argv: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 0
-    if not run.remote_ref:
-        print("run has no session recorded; nothing to stop", file=sys.stderr)
-        return 1
+    session = run.remote_ref or run.id
     try:
-        base_mod.run_step(colab_mod.build_stop_step(run.remote_ref).argv)
+        base_mod.run_step(colab_mod.build_stop_step(session).argv)
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"session {run.remote_ref} stopped")
+    print(f"session {session} stopped")
     return 0
 
 

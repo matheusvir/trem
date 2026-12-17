@@ -3,30 +3,33 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import trem
-from trem.adapters import colab as colab_mod
-from trem.adapters import kaggle as kaggle_mod
 
 
-def capture_env(script_dir: str | Path) -> dict:
+def capture_env(script_dir: str | Path, colab_version: str | None = None) -> dict:
     """Snapshot git and tool versions at dispatch time. Never raises.
 
     Git is inspected in `script_dir` (the project being run). git_dirty is
     tri-state: True/False when verified, None when git could not be consulted
     (not a repo, failure, timeout). Dirty means the whole repo has porcelain
-    changes, untracked files included.
+    changes, untracked files included. Version probes use only the binary
+    (`TREM_*_BIN`); `TREM_*_ARGS` do not apply, so malformed extra args
+    cannot raise here.
     """
     cwd = Path(script_dir)
+    if colab_version is None:
+        colab_version = _first_line([os.environ.get("TREM_COLAB_BIN", "colab"), "version"])
     return {
         "git_sha": _git_sha(cwd),
         "git_dirty": _git_dirty(cwd),
         "tool_versions": {
             "trem": getattr(trem, "__version__", "unknown"),
-            "colab": _first_line(colab_mod._base() + ["version"]),
-            "kaggle": _first_line(kaggle_mod._base() + ["--version"]),
+            "colab": colab_version,
+            "kaggle": _first_line([os.environ.get("TREM_KAGGLE_BIN", "kaggle"), "--version"]),
         },
     }
 

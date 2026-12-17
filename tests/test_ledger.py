@@ -1,10 +1,17 @@
 import json
 import re
 import threading
+from datetime import datetime
 
 import pytest
 
 from trem import ledger
+
+
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 17, 12, 0, 0, tzinfo=tz)
 
 
 def test_old_run_json_loads_with_env_defaults(tmp_path):
@@ -33,16 +40,32 @@ def test_old_run_json_loads_with_env_defaults(tmp_path):
 
 
 def test_create_avoids_colliding_ids(monkeypatch, tmp_path):
+    monkeypatch.setattr(ledger, "datetime", _FrozenDatetime)
     monkeypatch.setattr(ledger.secrets, "token_hex", lambda n: "abcdef01")
     first = ledger.create(tmp_path, spec_hash="a", seed=1, provider="colab", machine="cpu")
     second = ledger.create(tmp_path, spec_hash="b", seed=2, provider="colab", machine="cpu")
     assert first.id != second.id
+    assert second.id.endswith("-1")
     loaded_first = ledger.load(tmp_path, first.id)
     loaded_second = ledger.load(tmp_path, second.id)
     assert loaded_first.id == first.id
     assert loaded_second.id == second.id
     assert loaded_first.spec_hash == "a"
     assert loaded_second.spec_hash == "b"
+
+
+def test_create_exhausts_id_attempts(monkeypatch, tmp_path):
+    monkeypatch.setattr(ledger, "datetime", _FrozenDatetime)
+    monkeypatch.setattr(ledger.secrets, "token_hex", lambda n: "abcdef01")
+    ids = [
+        ledger.create(tmp_path, spec_hash="x", seed=i, provider="colab", machine="cpu").id
+        for i in range(10)
+    ]
+    assert len(set(ids)) == 10
+    assert ids[0].endswith("abcdef01")
+    assert ids[-1].endswith("-9")
+    with pytest.raises(RuntimeError, match="could not allocate"):
+        ledger.create(tmp_path, spec_hash="x", seed=11, provider="colab", machine="cpu")
 
 
 def test_create_id_format(tmp_path):

@@ -86,6 +86,14 @@ def test_build_run_steps_bad_placeholder_is_adapter_error(tmp_path):
         colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
 
 
+def test_build_run_steps_exotic_placeholder_is_adapter_error(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    spec = job.JobSpec(run_cmd="python train.py --seed {seed} {out.foo}")
+    with pytest.raises(AdapterError, match="placeholder"):
+        colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
+
+
 def test_build_run_steps_missing_deps_rejected(tmp_path):
     script = tmp_path / "train.py"
     script.write_text("print('hi')\n")

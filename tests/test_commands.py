@@ -14,8 +14,13 @@ KAGGLE_UP = {
 }
 
 
-def patch_providers(monkeypatch, *, colab=None, kaggle=None, kaggle_probe=None):
+def patch_providers(monkeypatch, *, colab=None, kaggle=None, kaggle_probe=None, colab_quota=None):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: colab or {"available": True})
+    monkeypatch.setattr(
+        cli_mod.colab_mod,
+        "quota",
+        lambda: colab_quota or {"available": True, "balance_cu": 10.0, "rate_cu_per_h": 0.0},
+    )
     monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: kaggle or KAGGLE_UP)
     monkeypatch.setattr(
         cli_mod.kaggle_mod,
@@ -97,6 +102,11 @@ def test_plan_offline_skips_probes(tmp_path, monkeypatch, capsys):
 def test_plan_calls_kaggle_quota_once(tmp_path, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(
+        cli_mod.colab_mod,
+        "quota",
+        lambda: {"available": True, "balance_cu": 10.0, "rate_cu_per_h": 0.0},
+    )
 
     def quota():
         calls.append(1)
@@ -106,6 +116,19 @@ def test_plan_calls_kaggle_quota_once(tmp_path, monkeypatch, capsys):
     config = write(tmp_path, "job.yaml", 'size: light\nrun_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config)]) == 0
     assert len(calls) == 1
+
+
+def test_plan_warns_on_exhausted_colab_balance(tmp_path, monkeypatch, capsys):
+    patch_providers(
+        monkeypatch,
+        colab_quota={"available": True, "balance_cu": 0.0, "rate_cu_per_h": 0.0},
+    )
+    config = write(tmp_path, "job.yaml", 'size: light\nrun_cmd: "python t.py --seed {seed}"\n')
+    assert main(["plan", "--config", str(config)]) == 0
+    captured = capsys.readouterr()
+    assert "provider=colab" in captured.out
+    assert "balance" in captured.err
+    assert "exhausted" in captured.err
 
 
 def test_plan_tpu_colab_only(tmp_path, monkeypatch, capsys):

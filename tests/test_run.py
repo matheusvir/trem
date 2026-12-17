@@ -26,10 +26,16 @@ def _offline_providers(monkeypatch):
         cli_mod.kaggle_mod, "probe", lambda: {"available": False, "reason": "test offline"}
     )
     monkeypatch.setattr(cli_mod.kaggle_mod, "quota", lambda: {"available": False})
+    monkeypatch.setattr(cli_mod.colab_mod, "quota", lambda: {"available": False})
 
 
 def colab_up(monkeypatch):
     monkeypatch.setattr(cli_mod.colab_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(
+        cli_mod.colab_mod,
+        "quota",
+        lambda: {"available": True, "balance_cu": 10.0, "rate_cu_per_h": 0.0},
+    )
 
 
 def kaggle_up(monkeypatch):
@@ -448,8 +454,10 @@ def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
 
     def timeout(ref, **kw):
+        seen.append(kw)
         raise cli_mod.kaggle_mod.WaitTimeout("KernelWorkerStatus.RUNNING still queued")
 
+    seen = []
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", timeout)
     runs = tmp_path / "runs"
     assert (
@@ -465,12 +473,15 @@ def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
                 "--yes",
                 "--provider",
                 "kaggle",
+                "--wait-timeout",
+                "5",
                 "--runs-dir",
                 str(runs),
             ]
         )
         == 124
     )
+    assert seen and seen[0].get("timeout_s") == 5
     run_id = next(p for p in runs.iterdir() if p.is_dir()).name
     assert ledger.load(runs, run_id).status == "running"
     assert not (runs / run_id / "manifest.json").exists()
@@ -895,9 +906,9 @@ def test_stop_colab_run_without_session(tmp_path, monkeypatch, capsys):
     ledger.update(runs, run.id, status="running")
     calls = []
     monkeypatch.setattr(cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv))
-    assert main(["stop", run.id, "--runs-dir", str(runs)]) == 1
-    assert calls == []
-    assert "no session" in capsys.readouterr().err
+    assert main(["stop", run.id, "--runs-dir", str(runs)]) == 0
+    assert calls == [["colab", "stop", "-s", run.id]]
+    assert run.id in capsys.readouterr().out
 
 
 def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):

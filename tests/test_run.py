@@ -16,7 +16,8 @@ def project(tmp_path):
     (tmp_path / "train.py").write_text("print('hi')\n")
     config = tmp_path / "job.yaml"
     config.write_text(
-        'accelerator: none\nartifacts: ["metrics.json"]\nrun_cmd: "python train.py --seed {seed}"\n'
+        'accelerator: none\nsize: light\nartifacts: ["metrics.json"]\n'
+        'run_cmd: "python train.py --seed {seed}"\n'
     )
     return config
 
@@ -54,6 +55,108 @@ def test_run_collects_and_finishes(tmp_path, monkeypatch, capsys):
     assert any("session_log.md" in " ".join(a) for a in calls)
 
 
+def test_manifest_failure_does_not_abort_colab_run(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv) or None
+    )
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    assert any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    assert "manifest not written" in capsys.readouterr().err
+
+
+def test_manifest_type_error_does_not_abort_colab_run(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv) or None
+    )
+
+    def boom(*args, **kwargs):
+        raise TypeError("argument after ** must be a mapping")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    assert any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    assert "manifest not written" in capsys.readouterr().err
+
+
+def test_create_failure_is_exit_2(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.ledger_mod, "create", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert "cannot create run" in capsys.readouterr().err
+    assert not runs.exists()
+
+
 def test_run_needs_yes(tmp_path, capsys):
     config = project(tmp_path)
     assert (
@@ -64,12 +167,86 @@ def test_run_needs_yes(tmp_path, capsys):
     )
 
 
+def test_run_bad_placeholder_fails_before_ledger(tmp_path, capsys):
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_text('run_cmd: "python train.py --seed {seed} {}"\n')
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert not runs.exists()
+    err = capsys.readouterr().err
+    assert "placeholder" in err
+    assert "Traceback" not in err
+
+
+def test_run_non_utf8_config_is_exit_2(tmp_path, capsys):
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_bytes(b"\xff\xfe\x00")
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert not runs.exists()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_fetch_missing_config_is_exit_2(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    ledger.update(runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}")
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(tmp_path / "missing.yaml"),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert "Traceback" not in capsys.readouterr().err
+
+
 def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     assert (
@@ -103,7 +280,7 @@ def test_run_marks_kernel_error_failed(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "KernelWorkerStatus.ERROR")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.ERROR")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     assert (
@@ -129,6 +306,46 @@ def test_run_marks_kernel_error_failed(tmp_path, monkeypatch, capsys):
     run = ledger.load(runs, run_id)
     assert run.status == "failed"
     assert (runs / run_id / "manifest.json").exists()
+
+
+def test_run_kaggle_wait_timeout_stays_running(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+
+    def timeout(ref, **kw):
+        raise cli_mod.kaggle_mod.WaitTimeout("KernelWorkerStatus.RUNNING still queued")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", timeout)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 124
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "running"
+    assert not (runs / run_id / "manifest.json").exists()
+    err = capsys.readouterr().err
+    assert "trem fetch" in err
+    assert run_id in err
+    assert "last status: KernelWorkerStatus.RUNNING still queued" in err
 
 
 def test_run_failure_marks_failed(tmp_path, monkeypatch):
@@ -286,7 +503,7 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     fetched = []
     monkeypatch.setattr(
         cli_mod.kaggle_mod, "fetch", lambda ref, out: fetched.append((ref, str(out)))
@@ -323,7 +540,7 @@ def test_partial_artifacts_still_finish(tmp_path, monkeypatch, capsys):
     (tmp_path / "train.py").write_text("print('hi')\n")
     config = tmp_path / "job.yaml"
     config.write_text(
-        'accelerator: none\nartifacts: ["a.json", "b.json"]\n'
+        'accelerator: none\nsize: light\nartifacts: ["a.json", "b.json"]\n'
         'run_cmd: "python train.py --seed {seed}"\n'
     )
     calls = []
@@ -554,7 +771,7 @@ def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref: "COMPLETE")
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     main(

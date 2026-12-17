@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
+import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 STATUSES = ("queued", "running", "done", "failed")
+
+
+class CorruptRun(ValueError):
+    """run.json exists but cannot be decoded into a Run."""
 
 
 @dataclass
@@ -65,8 +71,15 @@ def create(
 
 
 def load(runs_dir: str | Path, run_id: str) -> Run:
-    raw = json.loads((_dir(runs_dir, run_id) / "run.json").read_text())
-    return Run(**raw)
+    try:
+        text = (_dir(runs_dir, run_id) / "run.json").read_text()
+    except UnicodeDecodeError as exc:
+        raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
+    try:
+        raw = json.loads(text)
+        return Run(**raw)
+    except (json.JSONDecodeError, TypeError, KeyError) as exc:
+        raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
 
 
 def update(runs_dir: str | Path, run_id: str, **fields) -> Run:
@@ -88,4 +101,16 @@ def _dir(runs_dir: str | Path, run_id: str) -> Path:
 def _write(runs_dir: str | Path, run: Run) -> None:
     path = _dir(runs_dir, run.id)
     path.mkdir(parents=True, exist_ok=True)
-    (path / "run.json").write_text(json.dumps(asdict(run), indent=2) + "\n")
+    target = path / "run.json"
+    data = json.dumps(asdict(run), indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=path, prefix="run.json.tmp.")
+    try:
+        with os.fdopen(fd, "w") as tmp:
+            tmp.write(data)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise

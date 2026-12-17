@@ -209,6 +209,56 @@ def test_wait_polls_until_terminal():
     assert seen == [60, 60]
 
 
+def test_wait_times_out_after_accumulated_intervals():
+    polls = []
+    sleeps = []
+
+    def poll(ref):
+        polls.append(ref)
+        return "KernelWorkerStatus.RUNNING"
+
+    with pytest.raises(kaggle.WaitTimeout) as excinfo:
+        kaggle.wait("u/s", interval=10, timeout_s=30, _poll=poll, _sleep=sleeps.append)
+    assert len(polls) == 4
+    assert sleeps == [10, 10, 10]
+    assert excinfo.value.last_output == "KernelWorkerStatus.RUNNING"
+    assert isinstance(excinfo.value, TimeoutError)
+
+
+def test_wait_zero_interval_still_reaches_timeout():
+    polls = []
+    sleeps = []
+
+    def poll(ref):
+        polls.append(ref)
+        return "KernelWorkerStatus.RUNNING"
+
+    with pytest.raises(kaggle.WaitTimeout):
+        kaggle.wait("u/s", interval=0, timeout_s=30, _poll=poll, _sleep=sleeps.append)
+    assert len(polls) == 31
+    assert sleeps == [1] * 30
+
+
+def test_wait_terminal_does_not_sleep_past_it():
+    seen = []
+    polls = iter(
+        [
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.RUNNING",
+            "KernelWorkerStatus.COMPLETE",
+        ]
+    )
+    out = kaggle.wait(
+        "u/s",
+        interval=10,
+        timeout_s=30,
+        _poll=lambda ref: next(polls),
+        _sleep=seen.append,
+    )
+    assert out == "KernelWorkerStatus.COMPLETE"
+    assert seen == [10, 10]
+
+
 def test_push_uses_kernels_push(tmp_path):
     calls = []
     kaggle.push(tmp_path, runner=lambda argv, stdin=None: calls.append(argv))

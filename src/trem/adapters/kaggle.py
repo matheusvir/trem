@@ -263,14 +263,35 @@ def succeeded(stdout: str) -> bool:
     return _status_token(stdout) == "COMPLETE"
 
 
-def wait(ref: str, *, interval: int = 60, _poll=None, _sleep=None) -> str:
-    """Poll until the kernel reaches a terminal state. Returns final output."""
+class WaitTimeout(TimeoutError):
+    """The kernel stayed non-terminal for the whole wait budget."""
+
+    def __init__(self, last_output: str):
+        super().__init__(last_output)
+        self.last_output = last_output
+
+
+def wait(
+    ref: str,
+    *,
+    interval: int = 60,
+    timeout_s: int = 43200,
+    _poll=None,
+    _sleep=None,
+) -> str:
+    """Poll until terminal; elapsed is accumulated sleeps, not wall clock."""
     import time
 
     poll = _poll or live_status
     sleep = _sleep or time.sleep
+    # A non-positive interval would never advance elapsed; keep the ceiling reachable.
+    interval = max(1, interval)
+    elapsed = 0
     while True:
         out = poll(ref)
         if finished(out):
             return out
+        if elapsed >= timeout_s:
+            raise WaitTimeout(out)
         sleep(interval)
+        elapsed += interval

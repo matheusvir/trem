@@ -66,7 +66,16 @@ class JobSpec:
 
 
 def load(path: str | Path) -> JobSpec:
-    raw = yaml.safe_load(Path(path).read_text()) or {}
+    try:
+        text = Path(path).read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        detail = " ".join(str(exc).split())
+        raise JobError(f"cannot read job file: {detail}") from exc
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        detail = " ".join(str(exc).split())
+        raise JobError(f"invalid YAML: {detail}") from exc
     if not isinstance(raw, dict):
         raise JobError("job file must contain a mapping")
     unknown = set(raw) - KNOWN_KEYS
@@ -133,6 +142,13 @@ def validate(raw: dict) -> JobSpec:
         raise JobError("run_cmd must be a non-empty string")
     if "{seed}" not in run_cmd:
         raise JobError("run_cmd must contain a {seed} placeholder")
+    try:
+        run_cmd.format(seed=0, out="out")
+    except (KeyError, IndexError, ValueError) as exc:
+        raise JobError(
+            f"run_cmd has invalid placeholder ({exc}); allowed placeholders are "
+            "{seed} and {out}, and literal braces need {{ }} doubling"
+        ) from exc
 
     return JobSpec(
         accelerator=accelerator,

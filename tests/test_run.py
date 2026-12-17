@@ -65,6 +65,80 @@ def test_run_needs_yes(tmp_path, capsys):
     )
 
 
+def test_run_bad_placeholder_fails_before_ledger(tmp_path, capsys):
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_text('run_cmd: "python train.py --seed {seed} {}"\n')
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert not runs.exists()
+    err = capsys.readouterr().err
+    assert "placeholder" in err
+    assert "Traceback" not in err
+
+
+def test_run_non_utf8_config_is_exit_2(tmp_path, capsys):
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    config = tmp_path / "job.yaml"
+    config.write_bytes(b"\xff\xfe\x00")
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert not runs.exists()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_fetch_missing_config_is_exit_2(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    ledger.update(runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}")
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(tmp_path / "missing.yaml"),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    assert "Traceback" not in capsys.readouterr().err
+
+
 def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})

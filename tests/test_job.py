@@ -60,6 +60,24 @@ def test_invalid_rejected(tmp_path, body):
         job.load(p)
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "python train.py --seed {seed} {}",
+        "python train.py --seed {seed} --lr {lr}",
+        "python train.py --seed {seed} --bad {",
+    ],
+)
+def test_run_cmd_bad_placeholder_rejected(cmd):
+    with pytest.raises(job.JobError, match="placeholder"):
+        job.validate({"run_cmd": cmd})
+
+
+def test_run_cmd_allows_doubled_braces():
+    spec = job.validate({"run_cmd": "python train.py --seed {seed} --tag {{v1}}"})
+    assert spec.run_cmd == "python train.py --seed {seed} --tag {{v1}}"
+
+
 @pytest.mark.parametrize("name", ["metrics.json", "out/metrics.json", "weights/", "a/../b"])
 def test_artifacts_inside_run_dir_accepted(name):
     spec = job.validate({"artifacts": [name], "run_cmd": "python train.py --seed {seed}"})

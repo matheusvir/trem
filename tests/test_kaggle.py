@@ -117,6 +117,22 @@ def test_bundle_missing_script_rejected(tmp_path):
         )
 
 
+def test_build_kernel_dir_bad_placeholder_is_adapter_error(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    spec = job.JobSpec(run_cmd="python train.py --seed {seed} {}")
+    with pytest.raises(AdapterError, match="placeholder"):
+        kaggle.build_kernel_dir(
+            spec,
+            "cpu",
+            script=script,
+            seed=1,
+            session="s",
+            kernel_dir=tmp_path / "k",
+            username=None,
+        )
+
+
 def test_probe_logged_in(monkeypatch):
     monkeypatch.setattr(kaggle, "find_binary", lambda _: "/bin/kaggle")
     assert kaggle.probe(_local=lambda: True, _live=lambda: True) == {"available": True}

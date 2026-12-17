@@ -52,13 +52,16 @@ def build_run_steps(
     spec, machine: str, *, script: str | Path, seed: int, session: str
 ) -> RunSequence:
     """Provision, install, upload and execute. Pure: no subprocess here."""
+    # Pre-flight before any billable step: the deps file must exist locally.
+    if spec.deps and not Path(spec.deps).is_file():
+        raise AdapterError(f"deps not found: {spec.deps}")
     remote_dir = f"{REMOTE_BASE}/{session}"
     script_name = Path(script).name
     remote_script = f"{remote_dir}/{script_name}"
     remote_out = f"{remote_dir}/out"
     try:
         rendered = spec.run_cmd.format(seed=seed, out=remote_out)
-    except KeyError as exc:
+    except (KeyError, IndexError, ValueError) as exc:
         raise AdapterError(f"run_cmd has unknown placeholder {exc}; use {{seed}} and {{out}}")
     tokens = shlex.split(rendered)
     if tokens and "python" in Path(tokens[0]).name:

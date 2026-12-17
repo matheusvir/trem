@@ -26,7 +26,7 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
   torch import still declares `accelerator: none`.
 - `run` never executes without `--yes`. Show the `plan` output and get
   confirmation first.
-- Jobs over 12h are refused until session chaining exists. Split the job
+- Jobs of 12h or more are refused until session chaining exists. Split the job
   or shrink `est_hours`.
 - Long monitoring loops belong in a background subagent (`status --follow`
   style polling pollutes the main session). Report back only the run id
@@ -43,5 +43,7 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
 - Interrupted `run`: the ledger keeps `status=running`; collect later with
   `trem fetch <run-id> --config job.yaml`. If the Colab VM survived, stop it
   with `trem stop <run-id>`.
+- Kaggle wait timeout: `run` exits 124 and leaves the run `running`; resume
+  collection with `trem fetch <run-id> --config job.yaml`.
 - Single-file limit: the training script plus `deps` install only. Extra
   project files are not uploaded; main outputs belong under `{out}`.

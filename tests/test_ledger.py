@@ -1,4 +1,6 @@
 import json
+import re
+import threading
 
 import pytest
 
@@ -30,6 +32,24 @@ def test_old_run_json_loads_with_env_defaults(tmp_path):
     assert run.tool_versions == {}
 
 
+def test_create_avoids_colliding_ids(monkeypatch, tmp_path):
+    monkeypatch.setattr(ledger.secrets, "token_hex", lambda n: "abcdef01")
+    first = ledger.create(tmp_path, spec_hash="a", seed=1, provider="colab", machine="cpu")
+    second = ledger.create(tmp_path, spec_hash="b", seed=2, provider="colab", machine="cpu")
+    assert first.id != second.id
+    loaded_first = ledger.load(tmp_path, first.id)
+    loaded_second = ledger.load(tmp_path, second.id)
+    assert loaded_first.id == first.id
+    assert loaded_second.id == second.id
+    assert loaded_first.spec_hash == "a"
+    assert loaded_second.spec_hash == "b"
+
+
+def test_create_id_format(tmp_path):
+    run = ledger.create(tmp_path, spec_hash="abc", seed=1, provider="colab", machine="cpu")
+    assert re.match(r"^\d{8}-\d{6}-[0-9a-f]{8}(-\d+)?$", run.id)
+
+
 def test_create_and_reload(tmp_path):
     run = ledger.create(tmp_path, spec_hash="abc", seed=7, provider="colab", machine="t4")
     assert run.status == "queued"
@@ -56,3 +76,102 @@ def test_update_rejects_bad_status(tmp_path):
     run = ledger.create(tmp_path, spec_hash="abc", seed=7, provider="colab", machine="t4")
     with pytest.raises(ValueError):
         ledger.update(tmp_path, run.id, status="flying")
+
+
+def test_load_corrupt_json_raises_corrupt_run(tmp_path):
+    run_dir = tmp_path / "r1"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text("{not json")
+    with pytest.raises(ledger.CorruptRun):
+        ledger.load(tmp_path, "r1")
+
+
+def test_load_wrong_shape_raises_corrupt_run(tmp_path):
+    run_dir = tmp_path / "r1"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text("[]")
+    with pytest.raises(ledger.CorruptRun):
+        ledger.load(tmp_path, "r1")
+
+
+def test_load_missing_file_stays_oserror(tmp_path):
+    with pytest.raises(OSError):
+        ledger.load(tmp_path, "missing")
+
+
+def test_write_leaves_no_temp_files(tmp_path):
+    run = ledger.create(tmp_path, spec_hash="abc", seed=7, provider="colab", machine="t4")
+    ledger.update(tmp_path, run.id, status="running")
+    assert list((tmp_path / run.id).glob("*.tmp*")) == []
+
+
+def test_load_non_utf8_raises_corrupt_run(tmp_path):
+    run_dir = tmp_path / "bad"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(ledger.CorruptRun):
+        ledger.load(tmp_path, "bad")
+
+
+def test_failed_write_leaves_no_temp_file(tmp_path, monkeypatch):
+    run = ledger.create(tmp_path, spec_hash="abc", seed=7, provider="colab", machine="t4")
+
+    def boom(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ledger.os, "replace", boom)
+    with pytest.raises(OSError):
+        ledger._write(tmp_path, run)
+    assert list((tmp_path / run.id).glob("run.json.tmp.*")) == []
+
+
+def test_concurrent_same_process_writes_stay_valid(tmp_path):
+    run = ledger.create(tmp_path, spec_hash="abc", seed=7, provider="colab", machine="t4")
+    errors = []
+
+    def worker(status):
+        try:
+            for _ in range(50):
+                ledger.update(tmp_path, run.id, status=status)
+        except (ValueError, OSError) as exc:
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=("running",)),
+        threading.Thread(target=worker, args=("done",)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert ledger.load(tmp_path, run.id).status in ("running", "done")
+
+
+def test_concurrent_reads_never_see_partial_writes(tmp_path):
+    run = ledger.create(tmp_path, spec_hash="abc", seed=7, provider="colab", machine="t4")
+    stop = threading.Event()
+    errors = []
+
+    def writer():
+        i = 0
+        while not stop.is_set():
+            ledger.update(tmp_path, run.id, status="running" if i % 2 else "done")
+            i += 1
+
+    def reader():
+        for _ in range(200):
+            try:
+                loaded = ledger.load(tmp_path, run.id)
+                assert loaded.id == run.id
+            except (ValueError, OSError) as exc:
+                errors.append(exc)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        reader()
+    finally:
+        stop.set()
+        thread.join()
+    assert errors == []

@@ -60,7 +60,7 @@ def draft_job(script: str | Path) -> dict:
     return {
         "accelerator": accelerator,
         "vram_gb": 0,
-        "size": "medium",
+        "size": "light",
         "deps": None,
         "artifacts": [],
         "provider_pref": ["colab", "kaggle"],

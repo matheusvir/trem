@@ -149,7 +149,7 @@ def probe() -> dict:
     """Check the colab CLI without side effects. Never raises."""
     binary = os.environ.get("TREM_COLAB_BIN", "colab")
     if find_binary(binary) is None:
-        return {"available": False, "reason": f"binary not found: {binary}"}
+        return {"available": False, "reason": f"binary not found: {binary}", "missing_binary": True}
     try:
         version = subprocess.run(
             [binary, "version"], check=False, capture_output=True, text=True, timeout=60

@@ -16,18 +16,21 @@ ACCELERATOR_MACHINE = {
     "tpu": "tpu",
 }
 
-# GPUs each provider can offer; doctor replaces this with live data when available.
-DEFAULT_GPUS = {"colab": ["t4", "l4", "g4", "a100", "h100"], "kaggle": ["t4", "a100"]}
-
-
-def default_availability() -> dict:
-    return {
-        provider: {"available": True, "gpus": list(gpus)} for provider, gpus in DEFAULT_GPUS.items()
-    }
+# Machines each provider can offer; static truth, probes only gate availability.
+DEFAULT_GPUS = {
+    "colab": ["t4", "l4", "g4", "a100", "h100", "tpu"],
+    "kaggle": ["t4"],
+}
 
 
 class PolicyError(ValueError):
     """No viable placement for this job."""
+
+
+CHAIN_MESSAGE = (
+    "job reaches the 12h single-session limit; set size: light or est_hours < 12 "
+    "(session chaining arrives in a later phase)"
+)
 
 
 @dataclass(frozen=True)
@@ -47,10 +50,7 @@ def plan(spec, availability: dict) -> Plan:
     reason (str) explaining why it is down.
     """
     if spec.needs_chain():
-        raise PolicyError(
-            "job reaches the 12h single-session limit; set size: light or "
-            "est_hours < 12 (session chaining arrives in a later phase)"
-        )
+        raise PolicyError(CHAIN_MESSAGE)
     failures: list[str] = []
     for provider in spec.provider_pref:
         state = availability.get(provider, {})

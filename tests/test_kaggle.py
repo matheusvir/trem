@@ -51,6 +51,22 @@ def test_bundle_cpu_no_gpu_no_internet(tmp_path, monkeypatch):
     assert metadata["id"] == "trem-s"
 
 
+def test_bundle_tpu_only_colab_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(kaggle, "oauth_username", lambda: None)
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    with pytest.raises(AdapterError, match="colab"):
+        kaggle.build_kernel_dir(
+            spec(accelerator="tpu"),
+            "tpu",
+            script=script,
+            seed=1,
+            session="s",
+            kernel_dir=tmp_path / "k",
+            username=None,
+        )
+
+
 def test_bundle_owner_from_oauth_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("KAGGLE_CONFIG_DIR", str(tmp_path))
     (tmp_path / "credentials.json").write_text('{"username": "user2"}')

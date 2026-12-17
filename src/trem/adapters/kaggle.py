@@ -51,7 +51,7 @@ def probe(_local=None, _live=None) -> dict:
     """Check kaggle auth end to end. Never raises, never logs secrets."""
     binary = os.environ.get("TREM_KAGGLE_BIN", "kaggle")
     if find_binary(binary) is None:
-        return {"available": False, "reason": f"binary not found: {binary}"}
+        return {"available": False, "reason": f"binary not found: {binary}", "missing_binary": True}
     has_creds = (_local or _has_local_creds)()
     if not has_creds:
         return {"available": False, "reason": "not logged in (run `kaggle auth login`)"}
@@ -87,7 +87,7 @@ def quota(_run=None) -> dict:
     """GPU/TPU hours per resource. Never raises."""
     binary = os.environ.get("TREM_KAGGLE_BIN", "kaggle")
     if find_binary(binary) is None:
-        return {"available": False, "reason": f"binary not found: {binary}"}
+        return {"available": False, "reason": f"binary not found: {binary}", "missing_binary": True}
     run = _run or _quota_table
     try:
         out = run()
@@ -168,6 +168,8 @@ def build_kernel_dir(
     script = Path(script)
     if not script.is_file():
         raise AdapterError(f"script not found: {script}")
+    if machine == "tpu":
+        raise AdapterError("tpu is only available on colab")
     try:
         rendered = spec.run_cmd.format(seed=seed, out="/kaggle/working")
     except (KeyError, IndexError, ValueError) as exc:

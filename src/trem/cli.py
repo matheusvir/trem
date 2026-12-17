@@ -167,6 +167,21 @@ def _kaggle_quota_note(quota: dict) -> str | None:
     return None
 
 
+def _colab_quota_note(quota: dict) -> str | None:
+    """Warn-only: an exhausted compute-unit balance does not remove the provider."""
+    if not quota.get("available"):
+        return None
+    balance = quota.get("balance_cu")
+    if balance is None:
+        return None
+    try:
+        if float(balance) <= 0:
+            return "colab compute-unit balance exhausted"
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def _build_availability(
     offline: bool = False,
     strict: bool = False,
@@ -237,6 +252,10 @@ def _build_availability(
             availability[provider] = {"available": True, "gpus": gpus}
             if provider == "kaggle":
                 note = _kaggle_quota_note(state)
+                if note:
+                    warnings.append(note)
+            elif provider == "colab":
+                note = _colab_quota_note(colab_mod.quota())
                 if note:
                     warnings.append(note)
             continue

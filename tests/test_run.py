@@ -69,9 +69,7 @@ def test_run_provider_kaggle_runs_kernel(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(
-        cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE"
-    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     assert (
@@ -328,9 +326,7 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(
-        cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE"
-    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     fetched = []
     monkeypatch.setattr(
         cli_mod.kaggle_mod, "fetch", lambda ref, out: fetched.append((ref, str(out)))
@@ -598,9 +594,7 @@ def test_stop_kaggle_run_explains(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "probe", lambda: {"available": True})
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
-    monkeypatch.setattr(
-        cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE"
-    )
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
     monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
     runs = tmp_path / "runs"
     main(

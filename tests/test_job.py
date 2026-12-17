@@ -13,7 +13,15 @@ def test_load_minimal_defaults(tmp_path):
     assert spec.accelerator == "none"
     assert spec.provider_pref == ["colab", "kaggle"]
     assert spec.effective_hours() == 12.0
-    assert not spec.needs_chain()
+    assert spec.needs_chain()
+
+
+@pytest.mark.parametrize("field", ["est_hours", "vram_gb"])
+@pytest.mark.parametrize("value", [".nan", ".inf", "-.inf"])
+def test_non_finite_numbers_rejected(field, value):
+    raw = {"accelerator": "none", "run_cmd": "python train.py --seed {seed}", field: value}
+    with pytest.raises(job.JobError, match=field):
+        job.validate(raw)
 
 
 def test_load_full(tmp_path):
@@ -71,6 +79,24 @@ def test_invalid_rejected(tmp_path, body):
         job.load(p)
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "python train.py --seed {seed} {}",
+        "python train.py --seed {seed} --lr {lr}",
+        "python train.py --seed {seed} --bad {",
+    ],
+)
+def test_run_cmd_bad_placeholder_rejected(cmd):
+    with pytest.raises(job.JobError, match="placeholder"):
+        job.validate({"run_cmd": cmd})
+
+
+def test_run_cmd_allows_doubled_braces():
+    spec = job.validate({"run_cmd": "python train.py --seed {seed} --tag {{v1}}"})
+    assert spec.run_cmd == "python train.py --seed {seed} --tag {{v1}}"
+
+
 @pytest.mark.parametrize("name", ["metrics.json", "out/metrics.json", "weights/", "a/../b"])
 def test_artifacts_inside_run_dir_accepted(name):
     spec = job.validate({"artifacts": [name], "run_cmd": "python train.py --seed {seed}"})
@@ -94,3 +120,15 @@ def test_skeleton_loads_clean(tmp_path):
     p = job.write_skeleton(tmp_path / "job.yaml")
     spec = job.load(p)
     assert spec.accelerator == "none"
+    assert spec.size == "light"
+    text = p.read_text()
+    for accelerator in job.ACCELERATORS:
+        assert accelerator in text
+
+
+def test_draft_default_size_is_light(tmp_path):
+    from trem import analyze
+
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    assert analyze.draft_job(script)["size"] == "light"

@@ -73,12 +73,17 @@ def test_tpu_uses_versioned_flag(tmp_path):
     assert seq.steps[0].argv == ["colab", "new", "-s", "s", "--tpu", "v6e1"]
 
 
-def test_unknown_placeholder_rejected(tmp_path):
+def test_unknown_placeholder_rejected():
+    with pytest.raises(job.JobError, match="placeholder"):
+        job.validate({"run_cmd": "python train.py --seed {seed} --lr {lr}"})
+
+
+def test_build_run_steps_bad_placeholder_is_adapter_error(tmp_path):
     script = tmp_path / "train.py"
     script.write_text("print('hi')\n")
-    s = job.validate({"run_cmd": "python train.py --seed {seed} --lr {lr}"})
+    spec = job.JobSpec(run_cmd="python train.py --seed {seed} {}")
     with pytest.raises(AdapterError, match="placeholder"):
-        colab.build_run_steps(s, "cpu", script=script, seed=1, session="s")
+        colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
 
 
 def test_build_run_steps_missing_deps_rejected(tmp_path):

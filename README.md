@@ -77,7 +77,7 @@ script. The manifest you confirm always wins over the `analyze` guess.
 
 ```yaml
 accelerator: none       # none | gpu-t4 | gpu-l4 | gpu-g4 | gpu-a100 | gpu-h100 | gpu-any | tpu
-size: light             # light (<2h) | medium (<=12h) | long (>12h, refused for now)
+size: light             # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
 deps: requirements.txt  # installed on the runner, or null
 artifacts:              # remote paths to bring back
   - out/model.joblib
@@ -104,8 +104,8 @@ trem status <run-id>        # after Ctrl-C, the ledger remembers
 trem fetch <run-id> --config job.yaml
 ```
 
-`run` never executes without `--yes`. Jobs over 12h are refused until
-session chaining exists.
+`run` never executes without `--yes`. Jobs of 12h or more are refused
+until session chaining exists.
 
 ## Limits
 

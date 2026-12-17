@@ -16,7 +16,9 @@ def capture_env(script_dir: str | Path, colab_version: str | None = None) -> dic
     Git is inspected in `script_dir` (the project being run). git_dirty is
     tri-state: True/False when verified, None when git could not be consulted
     (not a repo, failure, timeout). Dirty means the whole repo has porcelain
-    changes, untracked files included.
+    changes, untracked files included. Version probes use only the binary
+    (`TREM_*_BIN`); `TREM_*_ARGS` do not apply, so malformed extra args
+    cannot raise here.
     """
     cwd = Path(script_dir)
     if colab_version is None:

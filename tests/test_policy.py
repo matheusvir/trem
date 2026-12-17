@@ -8,7 +8,7 @@ DOWN = {"available": False, "reason": "no quota"}
 
 
 def spec(**kw):
-    base = {"run_cmd": "python train.py --seed {seed}"}
+    base = {"size": "light", "run_cmd": "python train.py --seed {seed}"}
     return job.validate({**base, **kw})
 
 

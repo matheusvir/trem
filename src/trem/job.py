@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import posixpath
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -27,10 +28,10 @@ KNOWN_KEYS = {
 
 SKELETON = """\
 # trem job spec. analyze drafts it, a human confirms it.
-accelerator: none  # none | gpu-t4 | gpu-l4 | gpu-a100 | gpu-any | tpu
+accelerator: none  # none | gpu-t4 | gpu-l4 | gpu-g4 | gpu-a100 | gpu-h100 | gpu-any | tpu
 vram_gb: 0
-size: medium  # light (<2h) | medium (<=12h) | long (>12h)
-# est_hours: 6  # exact estimate; required when size is long
+size: light  # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
+# est_hours: 6  # exact estimate; medium needs est_hours < 12 to fit
 deps: requirements.txt  # or null
 artifacts:
   - metrics.json
@@ -61,17 +62,31 @@ class JobSpec:
 
     def needs_chain(self) -> bool:
         hours = self.effective_hours()
-        return hours is None or hours > 12
+        return hours is None or hours >= 12
 
 
 def load(path: str | Path) -> JobSpec:
-    raw = yaml.safe_load(Path(path).read_text()) or {}
+    try:
+        text = Path(path).read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        detail = " ".join(str(exc).split())
+        raise JobError(f"cannot read job file: {detail}") from exc
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        detail = " ".join(str(exc).split())
+        raise JobError(f"invalid YAML: {detail}") from exc
     if not isinstance(raw, dict):
         raise JobError("job file must contain a mapping")
     unknown = set(raw) - KNOWN_KEYS
     if unknown:
         raise JobError(f"unknown keys: {sorted(unknown)}")
-    return validate(dict(raw))
+    spec = validate(dict(raw))
+    if isinstance(spec.deps, str) and spec.deps:
+        deps = Path(spec.deps)
+        if not deps.is_absolute():
+            spec = replace(spec, deps=str(Path(path).resolve().parent / deps))
+    return spec
 
 
 def _escapes_run_dir(name: str) -> bool:
@@ -91,6 +106,8 @@ def validate(raw: dict) -> JobSpec:
         vram_gb = float(raw.get("vram_gb", 0))
     except (TypeError, ValueError):
         raise JobError("vram_gb must be a number")
+    if not math.isfinite(vram_gb):
+        raise JobError("vram_gb must be a finite number")
     if vram_gb < 0:
         raise JobError("vram_gb must be >= 0")
     if accelerator == "none" and vram_gb != 0:
@@ -106,6 +123,8 @@ def validate(raw: dict) -> JobSpec:
             est_hours = float(est_hours)
         except (TypeError, ValueError):
             raise JobError("est_hours must be a number")
+        if not math.isfinite(est_hours):
+            raise JobError("est_hours must be a finite number")
         if est_hours <= 0:
             raise JobError("est_hours must be > 0")
 
@@ -128,6 +147,13 @@ def validate(raw: dict) -> JobSpec:
         raise JobError("run_cmd must be a non-empty string")
     if "{seed}" not in run_cmd:
         raise JobError("run_cmd must contain a {seed} placeholder")
+    try:
+        run_cmd.format(seed=0, out="out")
+    except (KeyError, IndexError, ValueError) as exc:
+        raise JobError(
+            f"run_cmd has invalid placeholder ({exc}); allowed placeholders are "
+            "{seed} and {out}, and literal braces need {{ }} doubling"
+        ) from exc
 
     return JobSpec(
         accelerator=accelerator,

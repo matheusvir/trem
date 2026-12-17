@@ -17,6 +17,16 @@ from trem.adapters import kaggle as kaggle_mod
 from trem.adapters.base import AdapterError
 
 
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from exc
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="trem",
@@ -59,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--yes", action="store_true", help="Confirm the plan.")
     p_run.add_argument("--provider", choices=["colab", "kaggle"])
     p_run.add_argument("--keep", action="store_true", help="Keep the VM after collecting.")
+    p_run.add_argument(
+        "--wait-timeout",
+        type=_positive_int,
+        default=43200,
+        help="Sleep budget in seconds before giving up waiting (default 43200).",
+    )
     p_run.add_argument("--runs-dir", default="runs")
     p_run.set_defaults(func=cmd_run)
 
@@ -108,13 +124,24 @@ def cmd_doctor(argv: argparse.Namespace) -> int:
 
 
 def cmd_analyze(argv: argparse.Namespace) -> int:
-    result = analyze_mod.analyze_script(argv.script)
+    try:
+        result = analyze_mod.analyze_script(argv.script)
+    except FileNotFoundError:
+        print(f"script not found: {argv.script}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read script: {exc}", file=sys.stderr)
+        return 2
     print(f"kind={result.kind} confidence={result.confidence}")
     for reason in result.reasons:
         print(f"- {reason}")
     if argv.draft:
         raw = analyze_mod.draft_job(argv.script)
-        job_mod.dump(argv.draft, raw)
+        try:
+            job_mod.dump(argv.draft, raw)
+        except (job_mod.JobError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(f"draft written to {argv.draft} (confirm before use)")
     return 0
 
@@ -143,9 +170,9 @@ def cmd_plan(argv: argparse.Namespace) -> int:
 def cmd_job_init(argv: argparse.Namespace) -> int:
     try:
         job_mod.write_skeleton(argv.path)
-    except job_mod.JobError as exc:
+    except (job_mod.JobError, OSError) as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 2
     print(f"skeleton written to {argv.path}")
     return 0
 
@@ -308,9 +335,19 @@ def _run_kaggle(argv, spec, placement, run, state) -> int:
     _safe_update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
     try:
         kaggle_mod.push(kernel_dir)
-        final = kaggle_mod.wait(bundle["ref"])
+        final = kaggle_mod.wait(bundle["ref"], timeout_s=argv.wait_timeout)
         _ensure_local_dirs(run_dir, spec.artifacts)
         kaggle_mod.fetch(bundle["ref"], run_dir)
+    except kaggle_mod.WaitTimeout as exc:
+        tail = exc.last_output.strip()[-200:]
+        detail = f" last status: {tail}" if tail else ""
+        print(
+            f"wait timed out; run {run.id} stays running. Resume with "
+            f"'trem status {run.id}' and 'trem fetch {run.id} --config {argv.config}'."
+            f"{detail}",
+            file=sys.stderr,
+        )
+        return 124
     except AdapterError as exc:
         print(str(exc), file=sys.stderr)
         _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())

@@ -21,7 +21,7 @@ def test_analyze_draft_validates(tmp_path, capsys):
 
 
 def test_plan_cpu_colab(tmp_path, capsys):
-    config = write(tmp_path, "job.yaml", 'run_cmd: "python t.py --seed {seed}"\n')
+    config = write(tmp_path, "job.yaml", 'size: light\nrun_cmd: "python t.py --seed {seed}"\n')
     assert main(["plan", "--config", str(config)]) == 0
     assert "provider=colab machine=cpu" in capsys.readouterr().out
 
@@ -30,7 +30,7 @@ def test_plan_falls_through_with_flag(tmp_path, capsys):
     config = write(
         tmp_path,
         "job.yaml",
-        'accelerator: gpu-t4\nvram_gb: 12\nrun_cmd: "python t.py --seed {seed}"\n',
+        'accelerator: gpu-t4\nvram_gb: 12\nsize: light\nrun_cmd: "python t.py --seed {seed}"\n',
     )
     assert main(["plan", "--config", str(config), "--no-colab"]) == 0
     assert "provider=kaggle machine=t4" in capsys.readouterr().out

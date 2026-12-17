@@ -12,7 +12,15 @@ def test_load_minimal_defaults(tmp_path):
     assert spec.accelerator == "none"
     assert spec.provider_pref == ["colab", "kaggle"]
     assert spec.effective_hours() == 12.0
-    assert not spec.needs_chain()
+    assert spec.needs_chain()
+
+
+@pytest.mark.parametrize("field", ["est_hours", "vram_gb"])
+@pytest.mark.parametrize("value", [".nan", ".inf", "-.inf"])
+def test_non_finite_numbers_rejected(field, value):
+    raw = {"accelerator": "none", "run_cmd": "python train.py --seed {seed}", field: value}
+    with pytest.raises(job.JobError, match=field):
+        job.validate(raw)
 
 
 def test_load_full(tmp_path):
@@ -93,3 +101,15 @@ def test_skeleton_loads_clean(tmp_path):
     p = job.write_skeleton(tmp_path / "job.yaml")
     spec = job.load(p)
     assert spec.accelerator == "none"
+    assert spec.size == "light"
+    text = p.read_text()
+    for accelerator in job.ACCELERATORS:
+        assert accelerator in text
+
+
+def test_draft_default_size_is_light(tmp_path):
+    from trem import analyze
+
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    assert analyze.draft_job(script)["size"] == "light"

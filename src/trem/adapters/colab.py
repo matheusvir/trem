@@ -52,6 +52,9 @@ def build_run_steps(
     spec, machine: str, *, script: str | Path, seed: int, session: str
 ) -> RunSequence:
     """Provision, install, upload and execute. Pure: no subprocess here."""
+    # Pre-flight before any billable step: the deps file must exist locally.
+    if spec.deps and not Path(spec.deps).is_file():
+        raise AdapterError(f"deps not found: {spec.deps}")
     remote_dir = f"{REMOTE_BASE}/{session}"
     script_name = Path(script).name
     remote_script = f"{remote_dir}/{script_name}"

@@ -13,9 +13,11 @@ def spec(**kw):
     return job.validate({**base, **kw})
 
 
-def test_gpu_sequence_is_exact(tmp_path):
+def test_gpu_sequence_is_exact(tmp_path, monkeypatch):
     script = tmp_path / "train.py"
     script.write_text("print('hi')\n")
+    (tmp_path / "requirements.txt").write_text("torch\n")
+    monkeypatch.chdir(tmp_path)
     s = job.validate(
         {
             "accelerator": "gpu-t4",
@@ -82,6 +84,33 @@ def test_build_run_steps_bad_placeholder_is_adapter_error(tmp_path):
     spec = job.JobSpec(run_cmd="python train.py --seed {seed} {}")
     with pytest.raises(AdapterError, match="placeholder"):
         colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
+
+
+def test_build_run_steps_missing_deps_rejected(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    spec = job.validate(
+        {"deps": "missing-requirements.txt", "run_cmd": "python train.py --seed {seed}"}
+    )
+    with pytest.raises(AdapterError, match="deps not found"):
+        colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
+
+
+def test_load_resolves_relative_deps_for_colab(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "requirements.txt").write_text("torch\n")
+    config = project / "job.yaml"
+    config.write_text('deps: requirements.txt\nrun_cmd: "python train.py --seed {seed}"\n')
+    script = project / "train.py"
+    script.write_text("print('hi')\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    spec = job.load(config)
+    assert Path(spec.deps) == (project / "requirements.txt").resolve()
+    seq = colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
+    assert any(step.argv[1] == "install" for step in seq.steps)
 
 
 def test_collect_steps_download_each_artifact(tmp_path):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -243,14 +244,23 @@ def fetch(ref: str, out_dir: str | Path, runner=None) -> None:
     run(_base() + ["kernels", "output", ref, "-p", str(out)])
 
 
+TERMINAL_TOKENS = {"COMPLETE", "ERROR", "CANCELLED"}
+_STATUS_RE = re.compile(r"KernelWorkerStatus[.:]\s*(\w+)")
+
+
+def _status_token(stdout: str) -> str | None:
+    matches = _STATUS_RE.findall(stdout)
+    return matches[-1].upper() if matches else None
+
+
 def finished(stdout: str) -> bool:
-    lowered = stdout.lower()
-    return any(word in lowered for word in ("complete", "error", "failed", "cancelled"))
+    """True only when the parsed status token is terminal."""
+    return _status_token(stdout) in TERMINAL_TOKENS
 
 
 def succeeded(stdout: str) -> bool:
-    """Terminal output counts as success only when it says complete."""
-    return "complete" in stdout.lower()
+    """Terminal output counts as success only when the token is COMPLETE."""
+    return _status_token(stdout) == "COMPLETE"
 
 
 class WaitTimeout(TimeoutError):

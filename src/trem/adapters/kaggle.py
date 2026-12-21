@@ -250,19 +250,19 @@ TERMINAL_TOKENS = {"COMPLETE", "ERROR", "CANCELLED"}
 _STATUS_RE = re.compile(r"KernelWorkerStatus[.:]\s*(\w+)")
 
 
-def _status_token(stdout: str) -> str | None:
+def status_token(stdout: str) -> str | None:
     matches = _STATUS_RE.findall(stdout)
     return matches[-1].upper() if matches else None
 
 
 def finished(stdout: str) -> bool:
     """True only when the parsed status token is terminal."""
-    return _status_token(stdout) in TERMINAL_TOKENS
+    return status_token(stdout) in TERMINAL_TOKENS
 
 
 def succeeded(stdout: str) -> bool:
     """Terminal output counts as success only when the token is COMPLETE."""
-    return _status_token(stdout) == "COMPLETE"
+    return status_token(stdout) == "COMPLETE"
 
 
 class WaitTimeout(TimeoutError):

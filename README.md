@@ -82,12 +82,18 @@ script. The manifest you confirm always wins over the `analyze` guess.
 accelerator: none       # none | gpu-t4 | gpu-l4 | gpu-g4 | gpu-a100 | gpu-h100 | gpu-any | tpu
 size: light             # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
 deps: requirements.txt  # installed on the runner, or null
+inputs:                 # extra project files uploaded with the script
+  - model.py
+  - data/loader.py
 artifacts:              # remote paths to bring back
   - out/model.joblib
   - out/metrics.json
 provider_pref: [colab, kaggle]
 run_cmd: "python train.py --seed {seed} --out {out}"
 ```
+
+`inputs` paths are relative to `job.yaml` and keep their relative paths on the
+runner.
 
 Generate one from any script:
 
@@ -112,9 +118,11 @@ until session chaining exists.
 
 ## Limits
 
-- Single-file scripts; dependencies come from `deps` only.
+- Project files: the script plus optional `inputs` (relative to `job.yaml`,
+  paths preserved); dependencies come from `deps`. On Kaggle, inputs travel
+  inside the generated launcher, so keep them small — large datasets belong
+  in a Kaggle dataset.
 - Artifacts must be relative paths inside the run directory.
-
 - Kaggle outputs land flat in the run directory.
 - Credentials stay local (`~/.kaggle`, `~/.colab-cli-oauth-config.json`),
   never in the repo.

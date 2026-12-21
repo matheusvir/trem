@@ -1,0 +1,10 @@
+accelerator: none
+vram_gb: 0
+size: light
+deps: null
+inputs:
+  - helper.py
+artifacts:
+  - out/metrics.json
+provider_pref: [colab, kaggle]
+run_cmd: "python train.py --seed {seed} --out {out}"

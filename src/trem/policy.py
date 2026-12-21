@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # Approximate VRAM per machine, used only for fit warnings.
 MACHINE_VRAM_GB = {"cpu": 0, "t4": 16, "l4": 22, "g4": 16, "a100": 40, "h100": 80, "tpu": 16}
@@ -37,9 +37,7 @@ CHAIN_MESSAGE = (
 class Plan:
     provider: str
     machine: str
-    sessions: int = 1
     reason: str = ""
-    warnings: list[str] = field(default_factory=list)
 
 
 def plan(spec, availability: dict) -> Plan:

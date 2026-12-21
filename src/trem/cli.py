@@ -663,6 +663,12 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
             )
             return 1
         if not kaggle_mod.finished(final):
+            if kaggle_mod.status_token(final) is None:
+                print(
+                    f"cannot parse kernel status for {run.remote_ref}: {final.strip()[-200:]}",
+                    file=sys.stderr,
+                )
+                return 1
             print(
                 f"kernel {run.remote_ref} is still running; artifacts may be incomplete",
                 file=sys.stderr,

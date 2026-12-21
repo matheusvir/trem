@@ -749,6 +749,35 @@ def test_fetch_kaggle_error_verdict_exits_nonzero(tmp_path, monkeypatch, capsys)
     assert (out / "manifest.json").exists()
 
 
+def test_fetch_kaggle_unparseable_status_exits_nonzero(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs, run_id = _kaggle_run(tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "live_status",
+        lambda ref: "no status line here",
+    )
+    code = main(
+        [
+            "fetch",
+            run_id,
+            "--config",
+            str(config),
+            "--out",
+            str(out),
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "cannot parse kernel status" in err
+    assert "Traceback" not in err
+    assert (out / "manifest.json").exists()
+
+
 def test_fetch_kaggle_status_unreachable_fails_closed(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     runs, run_id = _kaggle_run(tmp_path)

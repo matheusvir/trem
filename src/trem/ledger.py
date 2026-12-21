@@ -38,10 +38,6 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _now() -> str:
-    return now()
-
-
 def create(
     runs_dir: str | Path,
     *,
@@ -69,7 +65,7 @@ def create(
             seed=seed,
             provider=provider,
             machine=machine,
-            submitted_at=_now(),
+            submitted_at=now(),
             git_sha=git_sha,
             git_dirty=git_dirty,
             tool_versions=dict(tool_versions or {}),

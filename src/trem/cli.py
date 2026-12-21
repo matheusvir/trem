@@ -321,6 +321,9 @@ def cmd_skill_install(argv: argparse.Namespace) -> int:
     except skill_mod.SkillError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except OSError as exc:
+        print(f"cannot install skill: {exc}", file=sys.stderr)
+        return 2
     print(f"skill installed to {installed}")
     return 0
 
@@ -417,7 +420,20 @@ def _run_colab(argv, spec, placement, run) -> int:
     try:
         _execute(seq.steps)
         collect = colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir)
-        _ensure_local_dirs(run_dir, spec.artifacts)
+        try:
+            _ensure_local_dirs(run_dir, spec.artifacts)
+        except OSError as exc:
+            print(f"cannot create local artifact directory {run_dir}: {exc}", file=sys.stderr)
+            print(f"resume with 'trem fetch {run.id} --config {argv.config}'", file=sys.stderr)
+            stopped = False
+            if not argv.keep:
+                stopped = _best_effort_stop(run.id)
+            if not stopped:
+                print(
+                    f"session {run.id} may still be running; stop it with 'trem stop {run.id}'",
+                    file=sys.stderr,
+                )
+            return 2
         landed = _collect(collect, spec.artifacts)
     except KeyboardInterrupt:
         return _interrupt_exit(run.id, keep=argv.keep)
@@ -472,12 +488,21 @@ def _run_kaggle(argv, spec, placement, run) -> int:
         _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         print(str(exc), file=sys.stderr)
         return 1
+    except OSError as exc:
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
+        print(f"cannot write kernel bundle: {exc}", file=sys.stderr)
+        return 2
     run.remote_ref = bundle["ref"]
     _safe_update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
     try:
         kaggle_mod.push(kernel_dir)
         final = kaggle_mod.wait(bundle["ref"], timeout_s=argv.wait_timeout)
-        _ensure_local_dirs(run_dir, spec.artifacts)
+        try:
+            _ensure_local_dirs(run_dir, spec.artifacts)
+        except OSError as exc:
+            print(f"cannot create local artifact directory {run_dir}: {exc}", file=sys.stderr)
+            print(f"resume with 'trem fetch {run.id} --config {argv.config}'", file=sys.stderr)
+            return 2
         kaggle_mod.fetch(bundle["ref"], run_dir)
     except kaggle_mod.WaitTimeout as exc:
         tail = exc.last_output.strip()[-200:]
@@ -641,11 +666,19 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
         out = Path(argv.out) if argv.out else Path(argv.runs_dir) / run.id
         try:
             _ensure_local_dirs(out, spec.artifacts)
+        except OSError as exc:
+            print(f"cannot write artifacts to {out}: {exc}", file=sys.stderr)
+            return 2
+        try:
             kaggle_mod.fetch(run.remote_ref, out)
         except AdapterError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        manifest_mod.write(out, run=run, artifacts=spec.artifacts)
+        try:
+            manifest_mod.write(out, run=run, artifacts=spec.artifacts)
+        except OSError as exc:
+            print(f"artifacts in {out}; manifest not written: {exc}", file=sys.stderr)
+            return 2
         try:
             final = kaggle_mod.live_status(run.remote_ref)
         except AdapterError as exc:
@@ -678,9 +711,17 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
     collect = colab_mod.build_collect_steps(
         run.remote_ref or run.id, run.remote_dir, spec.artifacts, out
     )
-    _ensure_local_dirs(out, spec.artifacts)
+    try:
+        _ensure_local_dirs(out, spec.artifacts)
+    except OSError as exc:
+        print(f"cannot write artifacts to {out}: {exc}", file=sys.stderr)
+        return 2
     landed = _collect(collect, spec.artifacts)
-    manifest_mod.write(out, run=run, artifacts=landed)
+    try:
+        manifest_mod.write(out, run=run, artifacts=landed)
+    except OSError as exc:
+        print(f"artifacts in {out}; manifest not written: {exc}", file=sys.stderr)
+        return 2
     if spec.artifacts and not landed:
         return 1
     print(f"artifacts in {out}")

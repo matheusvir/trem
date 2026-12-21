@@ -1270,3 +1270,327 @@ def test_skill_install(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(cli_mod.skill_mod, "install", lambda s, d: tmp_path / "SKILL.md")
     assert main(["skill", "install"]) == 0
+
+
+def test_skill_install_write_failure_exits_2(monkeypatch, capsys):
+    def boom(source, dest):
+        raise OSError("readonly")
+
+    monkeypatch.setattr(cli_mod.skill_mod, "install", boom)
+    assert main(["skill", "install"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot install skill" in err
+    assert "Traceback" not in err
+
+
+def test_fetch_colab_local_prep_failure_exits_2(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    ledger.update(runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}")
+
+    def boom(argv, stdin=None):
+        raise AssertionError("download must not run when the output dir is unwritable")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", boom)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir")
+    out = blocker / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "cannot write artifacts" in err
+    assert "Traceback" not in err
+
+
+def test_fetch_manifest_write_failure_exits_2_keeps_artifacts(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="colab", machine="cpu")
+    ledger.update(
+        runs, run.id, remote_ref=run.id, remote_dir=f"/content/trem_runs/{run.id}", status="done"
+    )
+
+    def writing_fake(argv, stdin=None):
+        if argv[1] == "download":
+            from pathlib import Path as _Path
+
+            _Path(argv[-1]).write_text("{}")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", writing_fake)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    out = tmp_path / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "manifest not written" in err
+    assert "Traceback" not in err
+    assert (out / "metrics.json").exists()
+    assert ledger.load(runs, run.id).status == "done"
+
+
+def test_fetch_kaggle_manifest_write_failure_exits_2_keeps_artifacts(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="kaggle", machine="gpu")
+    ledger.update(runs, run.id, remote_ref=f"trem-{run.id}", status="done")
+
+    def fake_fetch(ref, out):
+        from pathlib import Path as _Path
+
+        _Path(out, "metrics.json").write_text("{}")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", fake_fetch)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    out = tmp_path / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "manifest not written" in err
+    assert "Traceback" not in err
+    assert len(err.splitlines()) == 1
+    assert (out / "metrics.json").exists()
+    assert not (out / "manifest.json").exists()
+    assert ledger.load(runs, run.id).status == "done"
+
+
+def test_fetch_kaggle_local_prep_failure_exits_2(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="kaggle", machine="gpu")
+    ledger.update(runs, run.id, remote_ref=f"trem-{run.id}")
+
+    def boom(ref, out):
+        raise AssertionError("fetch must not run when the output dir is unwritable")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", boom)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir")
+    out = blocker / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "cannot write artifacts" in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_run_colab_local_prep_failure_keeps_running(tmp_path, monkeypatch, capsys, keep):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append(argv) or None
+    )
+
+    def boom(*args, **kwargs):
+        raise OSError("readonly")
+
+    monkeypatch.setattr(cli_mod, "_ensure_local_dirs", boom)
+    runs = tmp_path / "runs"
+    args = [
+        "run",
+        "--config",
+        str(config),
+        "--script",
+        str(tmp_path / "train.py"),
+        "--seed",
+        "7",
+        "--yes",
+        "--runs-dir",
+        str(runs),
+    ]
+    if keep:
+        args.append("--keep")
+    assert main(args) == 2
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "running"
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert run_id in err
+    assert f"trem fetch {run_id}" in err
+    if keep:
+        assert not any(argv[1] == "stop" for argv in calls if len(argv) > 1)
+    else:
+        assert calls[-1] == ["colab", "stop", "-s", run_id]
+
+
+def test_run_colab_local_prep_failure_warns_when_stop_fails(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+
+    def fake_run_step(argv, stdin=None):
+        if len(argv) > 1 and argv[1] == "stop":
+            raise AdapterError("stop down")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fake_run_step)
+
+    def boom(*args, **kwargs):
+        raise OSError("readonly")
+
+    monkeypatch.setattr(cli_mod, "_ensure_local_dirs", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "may still be running" in err
+    assert f"trem stop {run_id}" in err
+    assert ledger.load(runs, run_id).status == "running"
+
+
+def test_run_kaggle_kernel_write_failure_exits_2(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    kaggle_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "build_kernel_dir", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "failed"
+    err = capsys.readouterr().err
+    assert "cannot write kernel bundle" in err
+    assert "disk full" in err
+    assert "Traceback" not in err
+
+
+def test_run_kaggle_local_prep_failure_keeps_running(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    kaggle_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
+
+    def boom_fetch(ref, out):
+        raise AssertionError("fetch must not run when the output dir is unwritable")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", boom_fetch)
+
+    def boom(*args, **kwargs):
+        raise OSError("readonly")
+
+    monkeypatch.setattr(cli_mod, "_ensure_local_dirs", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "running"
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert run_id in err
+    assert f"trem fetch {run_id}" in err

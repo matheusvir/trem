@@ -81,15 +81,34 @@ def test_fetch_corrupt_ledger_exits_1(capsys, tmp_path):
     assert "Traceback" not in err
 
 
-@pytest.mark.parametrize("command", ["status", "stop"])
+@pytest.mark.parametrize("command", ["status", "stop", "fetch"])
 def test_invalid_run_id_exits_1_without_traceback(capsys, tmp_path, command):
     runs = tmp_path / "outer" / "runs"
-    assert main([command, "../../anything", "--runs-dir", str(runs)]) == 1
+    runs.mkdir(parents=True)
+    planted = tmp_path / "anything" / "run.json"
+    planted.parent.mkdir(parents=True)
+    sentinel = (
+        '{"id": "anything", "spec_hash": "abc", "seed": 1, "provider": "colab", "machine": "cpu"}\n'
+    )
+    planted.write_text(sentinel)
+
+    if command == "fetch":
+        args = [
+            command,
+            "../../anything",
+            "--config",
+            str(tmp_path / "job.yaml"),
+            "--runs-dir",
+            str(runs),
+        ]
+    else:
+        args = [command, "../../anything", "--runs-dir", str(runs)]
+    assert main(args) == 1
     captured = capsys.readouterr()
     assert "unknown run" in captured.err
     assert "Traceback" not in captured.err
-    assert not (tmp_path / "outer").exists()
-    assert not (tmp_path / "anything").exists()
+    assert planted.read_text() == sentinel
+    assert list(runs.iterdir()) == []
 
 
 def test_quota_reports_both_providers(capsys, monkeypatch):

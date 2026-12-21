@@ -654,6 +654,23 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
             print(str(exc), file=sys.stderr)
             return 1
         manifest_mod.write(out, run=run, artifacts=spec.artifacts)
+        try:
+            final = kaggle_mod.live_status(run.remote_ref)
+        except AdapterError as exc:
+            print(
+                f"warning: cannot read kernel status for {run.remote_ref}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+        if not kaggle_mod.finished(final):
+            print(
+                f"kernel {run.remote_ref} is still running; artifacts may be incomplete",
+                file=sys.stderr,
+            )
+            return 1
+        if not kaggle_mod.succeeded(final):
+            print(f"kernel failed remotely: {final.strip()[-200:]}", file=sys.stderr)
+            return 1
         print(f"artifacts in {out}")
         return 0
     if not run.remote_dir:

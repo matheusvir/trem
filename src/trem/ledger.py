@@ -90,9 +90,12 @@ def load(runs_dir: str | Path, run_id: str) -> Run:
         raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
     try:
         raw = json.loads(text)
-        return Run(**raw)
+        run = Run(**raw)
     except (json.JSONDecodeError, TypeError, KeyError) as exc:
         raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
+    if run.id != run_id:
+        raise CorruptRun(f"corrupt run {run_id}: id mismatch")
+    return run
 
 
 def update(runs_dir: str | Path, run_id: str, **fields) -> Run:

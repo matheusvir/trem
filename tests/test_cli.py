@@ -81,6 +81,21 @@ def test_fetch_corrupt_ledger_exits_1(capsys, tmp_path):
     assert "Traceback" not in err
 
 
+def test_fetch_mismatched_run_id_exits_1_without_writing_outside(capsys, tmp_path):
+    runs = tmp_path / "outer" / "runs"
+    run_dir = runs / "old"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        '{"id": "../../evil", "spec_hash": "abc", "seed": 1, "provider": "colab", "machine": "cpu"}\n'
+    )
+    config = tmp_path / "job.yaml"
+    assert main(["fetch", "old", "--config", str(config), "--runs-dir", str(runs)]) == 1
+    err = capsys.readouterr().err
+    assert "unknown run" in err
+    assert "Traceback" not in err
+    assert not (tmp_path / "evil").exists()
+
+
 @pytest.mark.parametrize("command", ["status", "stop", "fetch"])
 def test_invalid_run_id_exits_1_without_traceback(capsys, tmp_path, command):
     runs = tmp_path / "outer" / "runs"

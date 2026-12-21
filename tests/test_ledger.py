@@ -39,6 +39,29 @@ def test_old_run_json_loads_with_env_defaults(tmp_path):
     assert run.tool_versions == {}
 
 
+def test_load_rejects_mismatched_id(tmp_path):
+    run_dir = tmp_path / "old"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "id": "../../evil",
+                "spec_hash": "abc",
+                "seed": 1,
+                "provider": "colab",
+                "machine": "cpu",
+                "remote_ref": "",
+                "remote_dir": "",
+                "status": "queued",
+                "submitted_at": "",
+                "finished_at": "",
+            }
+        )
+    )
+    with pytest.raises(ledger.CorruptRun):
+        ledger.load(tmp_path, "old")
+
+
 def test_create_avoids_colliding_ids(monkeypatch, tmp_path):
     monkeypatch.setattr(ledger, "datetime", _FrozenDatetime)
     monkeypatch.setattr(ledger.secrets, "token_hex", lambda n: "abcdef01")

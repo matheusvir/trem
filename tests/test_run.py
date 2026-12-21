@@ -1300,7 +1300,7 @@ def test_run_kaggle_kernel_write_failure_exits_2(tmp_path, monkeypatch, capsys):
         == 2
     )
     run_id = next(p for p in runs.iterdir() if p.is_dir()).name
-    assert ledger.load(runs, run_id).status == "queued"
+    assert ledger.load(runs, run_id).status == "failed"
     err = capsys.readouterr().err
     assert "cannot write kernel bundle" in err
     assert "disk full" in err

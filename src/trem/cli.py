@@ -493,6 +493,7 @@ def _run_kaggle(argv, spec, placement, run) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     except OSError as exc:
+        _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         print(f"cannot write kernel bundle: {exc}", file=sys.stderr)
         return 2
     run.remote_ref = bundle["ref"]

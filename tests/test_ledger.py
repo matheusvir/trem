@@ -79,7 +79,7 @@ def test_create_avoids_colliding_ids(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     "bad_id",
-    ["../../x", "../x", "/abs/path", "a/b", "..", ".", "", "a\\b"],
+    ["../../x", "../x", "/abs/path", "a/b", "..", ".", "", "a\\b", "a\x00b", None],
 )
 def test_invalid_run_id_rejected_without_touching_filesystem(tmp_path, bad_id):
     outside = tmp_path / "outside"

@@ -1156,6 +1156,48 @@ def test_fetch_manifest_write_failure_exits_2_keeps_artifacts(tmp_path, monkeypa
     assert ledger.load(runs, run.id).status == "done"
 
 
+def test_fetch_kaggle_manifest_write_failure_exits_2_keeps_artifacts(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=1, provider="kaggle", machine="gpu")
+    ledger.update(runs, run.id, remote_ref=f"trem-{run.id}", status="done")
+
+    def fake_fetch(ref, out):
+        from pathlib import Path as _Path
+
+        _Path(out, "metrics.json").write_text("{}")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", fake_fetch)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.manifest_mod, "write", boom)
+    out = tmp_path / "out"
+    assert (
+        main(
+            [
+                "fetch",
+                run.id,
+                "--config",
+                str(config),
+                "--out",
+                str(out),
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "manifest not written" in err
+    assert "Traceback" not in err
+    assert len(err.splitlines()) == 1
+    assert (out / "metrics.json").exists()
+    assert not (out / "manifest.json").exists()
+    assert ledger.load(runs, run.id).status == "done"
+
+
 def test_fetch_kaggle_local_prep_failure_exits_2(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     runs = tmp_path / "runs"

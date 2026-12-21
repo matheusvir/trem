@@ -99,13 +99,20 @@ trem job init                            # blank skeleton instead
 ## Commands
 
 ```sh
-trem doctor                 # runners and auth first, always
-trem analyze train.py       # cpu or gpu, and why
-trem plan --config job.yaml # where the job would run
+trem doctor                            # check runners and auth
+trem analyze train.py                  # cpu or gpu, and why
+trem plan --config job.yaml            # where the job would run
+trem job init [path]                   # write a job.yaml skeleton
+trem skill install                     # copy the bundled skill
 trem run --config job.yaml --script train.py --seed 7 --yes
-trem status <run-id>        # after Ctrl-C, the ledger remembers
-trem fetch <run-id> --config job.yaml
+trem status <run-id>                   # after Ctrl-C, the ledger remembers
+trem stop <run-id>                     # stop a Colab session left running
+trem quota [--json]                    # Colab compute units, Kaggle GPU/TPU hours
+trem fetch <run-id> --config job.yaml  # download artifacts of a run
 ```
+
+`trem quota` reports the Colab compute-unit balance and usage rate, and
+the Kaggle GPU/TPU hours remaining.
 
 `run` never executes without `--yes`. Jobs of 12h or more are refused
 until session chaining exists.

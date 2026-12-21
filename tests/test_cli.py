@@ -101,3 +101,27 @@ def test_quota_reports_both_providers(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "colab: balance 10.0 CU" in out
     assert "kaggle GPU: 30h remaining of 30h" in out
+
+
+def test_readme_and_skill_document_real_commands():
+    import argparse
+    import re
+    from pathlib import Path
+
+    from trem.cli import build_parser
+
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text()
+
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    section = readme.split("## Commands", 1)[1].split("\n## ", 1)[0]
+    for command in sub.choices:
+        assert re.search(rf"^trem {re.escape(command)}\b", section, re.MULTILINE), command
+
+    for path in (
+        root / "README.md",
+        root / "skills" / "trem" / "SKILL.md",
+        root / "src" / "trem" / "skill_data" / "SKILL.md",
+    ):
+        assert "--follow" not in path.read_text(), path

@@ -28,9 +28,9 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
   confirmation first.
 - Jobs of 12h or more are refused until session chaining exists. Split the job
   or shrink `est_hours`.
-- Long monitoring loops belong in a background subagent (`status --follow`
-  style polling pollutes the main session). Report back only the run id
-  and the final placement.
+- Long monitoring loops belong in a background subagent (poll with plain
+  `trem status <run-id>` and re-run to follow; do not poll in the main
+  session). Report back only the run id and the final placement.
 - Secrets live in `~/.kaggle/kaggle.json` and the colab OAuth config.
   Never print them, never commit them. `TREM_COLAB_ARGS` carries extra
   global flags (example: `--auth adc -c ~/.colab-cli-oauth-config.json`).

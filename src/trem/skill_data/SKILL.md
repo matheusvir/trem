@@ -28,9 +28,9 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
   confirmation first.
 - Jobs of 12h or more are refused until session chaining exists. Split the job
   or shrink `est_hours`.
-- Long monitoring loops belong in a background subagent (`status --follow`
-  style polling pollutes the main session). Report back only the run id
-  and the final placement.
+- Long monitoring loops belong in a background subagent (poll with plain
+  `trem status <run-id>` and re-run to follow; do not poll in the main
+  session). Report back only the run id and the final placement.
 - Secrets live in `~/.kaggle/kaggle.json` and the colab OAuth config.
   Never print them, never commit them. `TREM_COLAB_ARGS` carries extra
   global flags (example: `--auth adc -c ~/.colab-cli-oauth-config.json`).
@@ -45,5 +45,6 @@ Or without cloning trem: `uvx --from git+https://github.com/matheusvir/trem.git 
   with `trem stop <run-id>`.
 - Kaggle wait timeout: `run` exits 124 and leaves the run `running`; resume
   collection with `trem fetch <run-id> --config job.yaml`.
-- Single-file limit: the training script plus `deps` install only. Extra
-  project files are not uploaded; main outputs belong under `{out}`.
+- Multi-file projects: extra project files are not uploaded unless listed
+  under `inputs` in `job.yaml` (relative to the job file, paths preserved on
+  the runner); main outputs belong under `{out}`.

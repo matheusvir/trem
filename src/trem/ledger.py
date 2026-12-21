@@ -17,6 +17,10 @@ class CorruptRun(ValueError):
     """run.json exists but cannot be decoded into a Run."""
 
 
+class InvalidRunId(ValueError):
+    """run id is not a single safe path component."""
+
+
 @dataclass
 class Run:
     id: str
@@ -36,10 +40,6 @@ class Run:
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _now() -> str:
-    return now()
 
 
 def create(
@@ -69,7 +69,7 @@ def create(
             seed=seed,
             provider=provider,
             machine=machine,
-            submitted_at=_now(),
+            submitted_at=now(),
             git_sha=git_sha,
             git_dirty=git_dirty,
             tool_versions=dict(tool_versions or {}),
@@ -86,9 +86,12 @@ def load(runs_dir: str | Path, run_id: str) -> Run:
         raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
     try:
         raw = json.loads(text)
-        return Run(**raw)
+        run = Run(**raw)
     except (json.JSONDecodeError, TypeError, KeyError) as exc:
         raise CorruptRun(f"corrupt run {run_id}: {exc}") from exc
+    if run.id != run_id:
+        raise CorruptRun(f"corrupt run {run_id}: id mismatch")
+    return run
 
 
 def update(runs_dir: str | Path, run_id: str, **fields) -> Run:
@@ -104,6 +107,12 @@ def update(runs_dir: str | Path, run_id: str, **fields) -> Run:
 
 
 def _dir(runs_dir: str | Path, run_id: str) -> Path:
+    if (
+        not isinstance(run_id, str)
+        or run_id in ("", ".", "..")
+        or any(char in run_id for char in ("/", "\\", "\x00"))
+    ):
+        raise InvalidRunId(f"invalid run id: {run_id!r}")
     return Path(runs_dir) / run_id
 
 

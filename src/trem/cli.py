@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from pathlib import Path
 
 from trem import analyze as analyze_mod
 from trem import job as job_mod
@@ -329,10 +330,9 @@ def cmd_skill_install(argv: argparse.Namespace) -> int:
 
 def cmd_run(argv: argparse.Namespace) -> int:
     import hashlib
-    from pathlib import Path as _Path
 
     try:
-        raw_bytes = _Path(argv.config).read_bytes()
+        raw_bytes = Path(argv.config).read_bytes()
     except OSError as exc:
         print(f"cannot read config: {exc}", file=sys.stderr)
         return 2
@@ -347,7 +347,7 @@ def cmd_run(argv: argparse.Namespace) -> int:
     if not argv.yes:
         print("refusing to run without --yes", file=sys.stderr)
         return 2
-    if not _Path(argv.script).is_file():
+    if not Path(argv.script).is_file():
         print(f"script not found: {argv.script}", file=sys.stderr)
         return 2
     probe_versions: dict = {}
@@ -361,12 +361,12 @@ def cmd_run(argv: argparse.Namespace) -> int:
     except policy_mod.PolicyError as exc:
         print(f"no placement: {exc}", file=sys.stderr)
         return 1
-    runs_dir = _Path(argv.runs_dir)
+    runs_dir = Path(argv.runs_dir)
     spec_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
     # Capture git/tool state before dispatch so a commit or edit during the run
     # cannot be misrecorded, and the manifest is stable across fetches.
     env = manifest_mod.capture_env(
-        _Path(argv.script).resolve().parent,
+        Path(argv.script).resolve().parent,
         colab_version=probe_versions.get("colab"),
     )
     try:
@@ -405,9 +405,7 @@ def _load_run_or(runs_dir, run_id, fallback):
 
 
 def _run_colab(argv, spec, placement, run) -> int:
-    from pathlib import Path as _Path
-
-    runs_dir = _Path(argv.runs_dir)
+    runs_dir = Path(argv.runs_dir)
     run_dir = runs_dir / run.id
     try:
         seq = colab_mod.build_run_steps(
@@ -473,9 +471,7 @@ def _run_colab(argv, spec, placement, run) -> int:
 
 
 def _run_kaggle(argv, spec, placement, run) -> int:
-    from pathlib import Path as _Path
-
-    runs_dir = _Path(argv.runs_dir)
+    runs_dir = Path(argv.runs_dir)
     run_dir = runs_dir / run.id
     kernel_dir = run_dir / "kernel"
     try:
@@ -580,9 +576,7 @@ def _collect(steps, artifacts) -> list[str]:
 
 def _ensure_local_dirs(base_dir, artifacts) -> None:
     """Create the run dir and every artifact parent before downloading."""
-    from pathlib import Path as _Path
-
-    base = _Path(base_dir)
+    base = Path(base_dir)
     base.mkdir(parents=True, exist_ok=True)
     for name in artifacts:
         (base / name).parent.mkdir(parents=True, exist_ok=True)
@@ -655,8 +649,6 @@ def cmd_status(argv: argparse.Namespace) -> int:
 
 
 def cmd_fetch(argv: argparse.Namespace) -> int:
-    from pathlib import Path as _Path
-
     try:
         run = ledger_mod.load(argv.runs_dir, argv.run_id)
     except (OSError, TypeError, KeyError, ValueError) as exc:
@@ -671,7 +663,7 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
         if not run.remote_ref:
             print("run has no kernel ref recorded", file=sys.stderr)
             return 1
-        out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
+        out = Path(argv.out) if argv.out else Path(argv.runs_dir) / run.id
         try:
             _ensure_local_dirs(out, spec.artifacts)
         except OSError as exc:
@@ -687,12 +679,35 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"artifacts in {out}; manifest not written: {exc}", file=sys.stderr)
             return 2
+        try:
+            final = kaggle_mod.live_status(run.remote_ref)
+        except AdapterError as exc:
+            print(
+                f"warning: cannot read kernel status for {run.remote_ref}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+        if not kaggle_mod.finished(final):
+            if kaggle_mod.status_token(final) is None:
+                print(
+                    f"cannot parse kernel status for {run.remote_ref}: {final.strip()[-200:]}",
+                    file=sys.stderr,
+                )
+                return 1
+            print(
+                f"kernel {run.remote_ref} is still running; artifacts may be incomplete",
+                file=sys.stderr,
+            )
+            return 1
+        if not kaggle_mod.succeeded(final):
+            print(f"kernel failed remotely: {final.strip()[-200:]}", file=sys.stderr)
+            return 1
         print(f"artifacts in {out}")
         return 0
     if not run.remote_dir:
         print("run has no remote dir recorded", file=sys.stderr)
         return 1
-    out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
+    out = Path(argv.out) if argv.out else Path(argv.runs_dir) / run.id
     collect = colab_mod.build_collect_steps(
         run.remote_ref or run.id, run.remote_dir, spec.artifacts, out
     )

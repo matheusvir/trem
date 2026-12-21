@@ -82,12 +82,18 @@ script. The manifest you confirm always wins over the `analyze` guess.
 accelerator: none       # none | gpu-t4 | gpu-l4 | gpu-g4 | gpu-a100 | gpu-h100 | gpu-any | tpu
 size: light             # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
 deps: requirements.txt  # installed on the runner, or null
+inputs:                 # extra project files uploaded with the script
+  - model.py
+  - data/loader.py
 artifacts:              # remote paths to bring back
   - out/model.joblib
   - out/metrics.json
 provider_pref: [colab, kaggle]
 run_cmd: "python train.py --seed {seed} --out {out}"
 ```
+
+`inputs` paths are relative to `job.yaml` and keep their relative paths on the
+runner.
 
 Generate one from any script:
 
@@ -99,22 +105,31 @@ trem job init                            # blank skeleton instead
 ## Commands
 
 ```sh
-trem doctor                 # runners and auth first, always
-trem analyze train.py       # cpu or gpu, and why
-trem plan --config job.yaml # where the job would run
+trem doctor                            # check runners and auth
+trem analyze train.py                  # cpu or gpu, and why
+trem plan --config job.yaml            # where the job would run
+trem job init [path]                   # write a job.yaml skeleton
+trem skill install                     # copy the bundled skill
 trem run --config job.yaml --script train.py --seed 7 --yes
-trem status <run-id>        # after Ctrl-C, the ledger remembers
-trem fetch <run-id> --config job.yaml
+trem status <run-id>                   # after Ctrl-C, the ledger remembers
+trem stop <run-id>                     # stop a Colab session left running
+trem quota [--json]                    # Colab compute units, Kaggle GPU/TPU hours
+trem fetch <run-id> --config job.yaml  # download artifacts of a run
 ```
+
+`trem quota` reports the Colab compute-unit balance and usage rate, and
+the Kaggle GPU/TPU hours remaining.
 
 `run` never executes without `--yes`. Jobs of 12h or more are refused
 until session chaining exists.
 
 ## Limits
 
-- Single-file scripts; dependencies come from `deps` only.
+- Project files: the script plus optional `inputs` (relative to `job.yaml`,
+  paths preserved); dependencies come from `deps`. On Kaggle, inputs travel
+  inside the generated launcher, so keep them small — large datasets belong
+  in a Kaggle dataset.
 - Artifacts must be relative paths inside the run directory.
-
 - Kaggle outputs land flat in the run directory.
 - Credentials stay local (`~/.kaggle`, `~/.colab-cli-oauth-config.json`),
   never in the repo.

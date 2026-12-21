@@ -92,6 +92,54 @@ def test_run_collects_and_finishes(tmp_path, monkeypatch, capsys):
     assert any("session_log.md" in " ".join(a) for a in calls)
 
 
+def test_run_with_inputs_uploads_input(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    (tmp_path / "train.py").write_text("print('hi')\n")
+    (tmp_path / "helper.py").write_text("x = 1\n")
+    config = tmp_path / "job.yaml"
+    config.write_text(
+        'accelerator: none\nsize: light\nartifacts: ["metrics.json"]\n'
+        "inputs:\n  - helper.py\n"
+        'run_cmd: "python train.py --seed {seed}"\n'
+    )
+    calls = []
+    monkeypatch.setattr(
+        cli_mod.base_mod, "run_step", lambda argv, stdin=None: calls.append((argv, stdin)) or None
+    )
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 0
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "done"
+    upload_idx = next(
+        i
+        for i, (argv, _) in enumerate(calls)
+        if len(argv) > 5 and argv[1] == "upload" and argv[4].endswith("helper.py")
+    )
+    exec_idx = next(
+        i
+        for i, (argv, stdin) in enumerate(calls)
+        if len(argv) > 1 and argv[1] == "exec" and stdin and "runpy" in stdin
+    )
+    assert upload_idx < exec_idx
+    assert calls[upload_idx][0][5] == f"/content/trem_runs/{run_id}/helper.py"
+
+
 def test_run_rejects_long_before_probing(tmp_path, monkeypatch, capsys):
     def boom(*args, **kwargs):
         raise AssertionError("chain refusal must short-circuit before probing")
@@ -649,6 +697,11 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "push", lambda kernel_dir: None)
     monkeypatch.setattr(cli_mod.kaggle_mod, "wait", lambda ref, **kw: "KernelWorkerStatus.COMPLETE")
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "live_status",
+        lambda ref: 'matheusvir/trem-x has status "KernelWorkerStatus.COMPLETE"',
+    )
     fetched = []
     monkeypatch.setattr(
         cli_mod.kaggle_mod, "fetch", lambda ref, out: fetched.append((ref, str(out)))
@@ -678,6 +731,156 @@ def test_fetch_kaggle_run(tmp_path, monkeypatch, capsys):
     )
     assert fetched[-1] == (f"trem-{run_id}", str(out))
     assert main(["status", "nope", "--runs-dir", str(tmp_path)]) == 1
+
+
+def _kaggle_run(tmp_path):
+    runs = tmp_path / "runs"
+    run = ledger.create(runs, spec_hash="x", seed=7, provider="kaggle", machine="GPU")
+    ledger.update(runs, run.id, remote_ref="matheusvir/trem-x", status="done")
+    return runs, run.id
+
+
+def test_fetch_kaggle_success(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs, run_id = _kaggle_run(tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "live_status",
+        lambda ref: 'matheusvir/trem-x has status "KernelWorkerStatus.COMPLETE"',
+    )
+    code = main(
+        [
+            "fetch",
+            run_id,
+            "--config",
+            str(config),
+            "--out",
+            str(out),
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    assert code == 0
+    assert (out / "manifest.json").exists()
+    captured = capsys.readouterr()
+    assert "artifacts in" in captured.out
+
+
+def test_fetch_kaggle_error_verdict_exits_nonzero(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs, run_id = _kaggle_run(tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "live_status",
+        lambda ref: 'matheusvir/trem-x has status "KernelWorkerStatus.ERROR"',
+    )
+    code = main(
+        [
+            "fetch",
+            run_id,
+            "--config",
+            str(config),
+            "--out",
+            str(out),
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "kernel failed remotely" in err
+    assert "Traceback" not in err
+    assert (out / "manifest.json").exists()
+
+
+def test_fetch_kaggle_unparseable_status_exits_nonzero(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs, run_id = _kaggle_run(tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "live_status",
+        lambda ref: "no status line here",
+    )
+    code = main(
+        [
+            "fetch",
+            run_id,
+            "--config",
+            str(config),
+            "--out",
+            str(out),
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "cannot parse kernel status" in err
+    assert "Traceback" not in err
+    assert (out / "manifest.json").exists()
+
+
+def test_fetch_kaggle_status_unreachable_fails_closed(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs, run_id = _kaggle_run(tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+
+    def boom(ref):
+        raise AdapterError("status down")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "live_status", boom)
+    code = main(
+        [
+            "fetch",
+            run_id,
+            "--config",
+            str(config),
+            "--out",
+            str(out),
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "cannot read kernel status" in err
+    assert "Traceback" not in err
+    assert (out / "manifest.json").exists()
+
+
+def test_fetch_kaggle_running_verdict_exits_nonzero(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    runs, run_id = _kaggle_run(tmp_path)
+    out = tmp_path / "out"
+    monkeypatch.setattr(cli_mod.kaggle_mod, "fetch", lambda ref, out: None)
+    monkeypatch.setattr(
+        cli_mod.kaggle_mod,
+        "live_status",
+        lambda ref: 'matheusvir/trem-x has status "KernelWorkerStatus.RUNNING"',
+    )
+    code = main(
+        [
+            "fetch",
+            run_id,
+            "--config",
+            str(config),
+            "--out",
+            str(out),
+            "--runs-dir",
+            str(runs),
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "still running" in err
+    assert "Traceback" not in err
 
 
 def test_partial_artifacts_still_finish(tmp_path, monkeypatch, capsys):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import shlex
 import subprocess
 from dataclasses import dataclass, field
@@ -37,15 +38,39 @@ def _base() -> list[str]:
     return [binary] + extra_args("TREM_COLAB_ARGS")
 
 
-def launcher_for(remote_script: str, argv: list[str]) -> str:
+def launcher_for(remote_script: str, argv: list[str], *, enter_dir: str | None = None) -> str:
     rendered = ", ".join(repr(a) for a in argv)
+    if enter_dir is None:
+        return (
+            "import runpy\n"
+            "import sys\n"
+            f"sys.argv = [{rendered}]\n"
+            # Assign: a bare runpy call would make IPython echo the whole namespace.
+            f'_trem_ns = runpy.run_path({remote_script!r}, run_name="__main__")\n'
+        )
     return (
+        "import os\n"
         "import runpy\n"
         "import sys\n"
+        f"sys.path.insert(0, {enter_dir!r})\n"
+        f"os.chdir({enter_dir!r})\n"
         f"sys.argv = [{rendered}]\n"
         # Assign: a bare runpy call would make IPython echo the whole namespace.
         f'_trem_ns = runpy.run_path({remote_script!r}, run_name="__main__")\n'
     )
+
+
+def _mkdir_stdin(remote_dir: str, inputs) -> str:
+    if not inputs:
+        return f"import os\nos.makedirs({remote_dir!r}, exist_ok=True)\n"
+    dirs = [remote_dir]
+    for inp in inputs:
+        parent = posixpath.dirname(inp.remote)
+        if parent:
+            path = f"{remote_dir}/{parent}"
+            if path not in dirs:
+                dirs.append(path)
+    return f"import os\nfor path in {dirs!r}:\n    os.makedirs(path, exist_ok=True)\n"
 
 
 def build_run_steps(
@@ -57,6 +82,11 @@ def build_run_steps(
         raise AdapterError(f"deps not found: {spec.deps}")
     remote_dir = f"{REMOTE_BASE}/{session}"
     script_name = Path(script).name
+    for inp in spec.inputs:
+        if inp.remote == script_name:
+            raise AdapterError(f"input conflicts with the script name: {inp.remote}")
+        if not Path(inp.local).is_file():
+            raise AdapterError(f"input not found: {inp.remote}")
     remote_script = f"{remote_dir}/{script_name}"
     remote_out = f"{remote_dir}/out"
     try:
@@ -68,7 +98,11 @@ def build_run_steps(
         tokens = tokens[1:]
     if tokens and Path(tokens[0]).name == script_name:
         tokens = tokens[1:]
-    launcher = launcher_for(remote_script, [script_name, *tokens])
+    launcher = launcher_for(
+        remote_script,
+        [script_name, *tokens],
+        enter_dir=remote_dir if spec.inputs else None,
+    )
 
     steps = [
         Step(
@@ -81,7 +115,7 @@ def build_run_steps(
     steps.append(
         Step(
             _base() + ["exec", "-s", session],
-            stdin=f"import os\nos.makedirs({remote_dir!r}, exist_ok=True)\n",
+            stdin=_mkdir_stdin(remote_dir, spec.inputs),
             desc="make remote dir",
             idempotent=True,
         )
@@ -101,6 +135,14 @@ def build_run_steps(
             idempotent=True,
         )
     )
+    for inp in spec.inputs:
+        steps.append(
+            Step(
+                _base() + ["upload", "-s", session, str(inp.local), f"{remote_dir}/{inp.remote}"],
+                desc=f"upload input {inp.remote}",
+                idempotent=True,
+            )
+        )
     steps.append(Step(_base() + ["exec", "-s", session], stdin=launcher, desc="execute script"))
     return RunSequence(session=session, remote_dir=remote_dir, steps=steps, launcher=launcher)
 

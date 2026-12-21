@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -137,15 +138,32 @@ def _pip_specs(deps: str | Path) -> list[str]:
     return specs
 
 
-def main_for(script_name: str, script_text: str, argv: list[str], reqs: list[str]) -> str:
+def main_for(
+    script_name: str,
+    script_text: str,
+    argv: list[str],
+    reqs: list[str],
+    inputs: dict[str, str] | None = None,
+) -> str:
     """Self-contained launcher: the script travels inside, exec'd as __main__."""
     lines = ["import subprocess", "import sys"]
+    if inputs:
+        lines.insert(0, "import os")
+        lines.insert(0, "import base64")
     if reqs:
         rendered_reqs = ", ".join([repr(r) for r in reqs])
         lines.append(
             'subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", '
             f"{rendered_reqs}])"
         )
+    if inputs:
+        lines.append(f"_trem_inputs = {inputs!r}")
+        lines.append("for _trem_name, _trem_data in _trem_inputs.items():")
+        lines.append("    _trem_path = os.path.join(os.getcwd(), _trem_name)")
+        lines.append("    os.makedirs(os.path.dirname(_trem_path), exist_ok=True)")
+        lines.append("    with open(_trem_path, 'wb') as _trem_file:")
+        lines.append("        _trem_file.write(base64.b64decode(_trem_data))")
+        lines.append("sys.path.insert(0, os.getcwd())")
     rendered = ", ".join([repr(script_name), *(repr(a) for a in argv)])
     lines.append(f"sys.argv = [{rendered}]")
     lines.append(f"_trem_source = {script_text!r}")
@@ -193,7 +211,14 @@ def build_kernel_dir(
         if not deps.is_file():
             raise AdapterError(f"deps not found: {deps}")
         reqs = _pip_specs(deps)
-    (target / MAIN_FILE).write_text(main_for(script.name, script.read_text(), tokens, reqs))
+    files: dict[str, str] = {}
+    for inp in spec.inputs:
+        if inp.remote == script.name:
+            raise AdapterError(f"input conflicts with the script name: {inp.remote}")
+        if not Path(inp.local).is_file():
+            raise AdapterError(f"input not found: {inp.remote}")
+        files[inp.remote] = base64.b64encode(Path(inp.local).read_bytes()).decode("ascii")
+    (target / MAIN_FILE).write_text(main_for(script.name, script.read_text(), tokens, reqs, files))
     metadata = {
         "id": ref,
         "title": slug,

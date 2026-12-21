@@ -57,6 +57,8 @@ def test_gpu_sequence_is_exact(tmp_path, monkeypatch):
         seq.launcher
     )
     assert "_trem_ns = runpy.run_path" in seq.launcher
+    assert "os.chdir" not in seq.launcher
+    assert "sys.path.insert" not in seq.launcher
 
 
 def test_cpu_has_no_device_flag(tmp_path):
@@ -101,6 +103,76 @@ def test_build_run_steps_missing_deps_rejected(tmp_path):
         {"deps": "missing-requirements.txt", "run_cmd": "python train.py --seed {seed}"}
     )
     with pytest.raises(AdapterError, match="deps not found"):
+        colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
+
+
+def test_multifile_uploads_inputs_and_enters_dir(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    (project / "sub").mkdir(parents=True)
+    (project / "helper.py").write_text("x = 1\n")
+    (project / "sub" / "loader.py").write_text("y = 2\n")
+    script = project / "train.py"
+    script.write_text("print('hi')\n")
+    config = project / "job.yaml"
+    config.write_text(
+        "inputs:\n  - helper.py\n  - sub/loader.py\n"
+        'run_cmd: "python train.py --seed {seed} --out {out}"\n'
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    s = job.load(config)
+    seq = colab.build_run_steps(s, "cpu", script=script, seed=7, session="s1")
+    assert [step.desc for step in seq.steps] == [
+        "provision session",
+        "make remote dir",
+        "upload script",
+        "upload input helper.py",
+        "upload input sub/loader.py",
+        "execute script",
+    ]
+    uploads = [step for step in seq.steps if step.desc.startswith("upload input")]
+    assert [u.idempotent for u in uploads] == [True, True]
+    assert uploads[0].argv == [
+        "colab",
+        "upload",
+        "-s",
+        "s1",
+        str((project / "helper.py").resolve()),
+        "/content/trem_runs/s1/helper.py",
+    ]
+    assert uploads[1].argv == [
+        "colab",
+        "upload",
+        "-s",
+        "s1",
+        str((project / "sub" / "loader.py").resolve()),
+        "/content/trem_runs/s1/sub/loader.py",
+    ]
+    mkdir_stdin = seq.steps[1].stdin or ""
+    assert "for path in" in mkdir_stdin
+    assert "'/content/trem_runs/s1'" in mkdir_stdin
+    assert "'/content/trem_runs/s1/sub'" in mkdir_stdin
+    assert "sys.path.insert(0, '/content/trem_runs/s1')" in seq.launcher
+    assert "os.chdir('/content/trem_runs/s1')" in seq.launcher
+    assert seq.launcher.startswith("import os\nimport runpy\nimport sys\n")
+
+
+def test_build_run_steps_missing_input_rejected(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    spec = job.JobSpec(inputs=[job.Input(local=str(tmp_path / "nope.py"), remote="nope.py")])
+    with pytest.raises(AdapterError, match="input not found: nope.py"):
+        colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
+
+
+def test_build_run_steps_input_collides_with_script_name(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    helper = tmp_path / "helper.py"
+    helper.write_text("x = 1\n")
+    spec = job.JobSpec(inputs=[job.Input(local=str(helper), remote="train.py")])
+    with pytest.raises(AdapterError, match="conflicts with the script name"):
         colab.build_run_steps(spec, "cpu", script=script, seed=1, session="s")
 
 

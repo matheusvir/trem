@@ -320,6 +320,9 @@ def cmd_skill_install(argv: argparse.Namespace) -> int:
     except skill_mod.SkillError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except OSError as exc:
+        print(f"cannot install skill: {exc}", file=sys.stderr)
+        return 2
     print(f"skill installed to {installed}")
     return 0
 
@@ -424,8 +427,14 @@ def _run_colab(argv, spec, placement, run) -> int:
         except OSError as exc:
             print(f"cannot create local artifact directory {run_dir}: {exc}", file=sys.stderr)
             print(f"resume with 'trem fetch {run.id} --config {argv.config}'", file=sys.stderr)
+            stopped = False
             if not argv.keep:
-                _best_effort_stop(run.id)
+                stopped = _best_effort_stop(run.id)
+            if not stopped:
+                print(
+                    f"session {run.id} may still be running; stop it with 'trem stop {run.id}'",
+                    file=sys.stderr,
+                )
             return 2
         landed = _collect(collect, spec.artifacts)
     except KeyboardInterrupt:
@@ -483,6 +492,9 @@ def _run_kaggle(argv, spec, placement, run) -> int:
         _safe_update(runs_dir, run.id, status="failed", finished_at=ledger_mod.now())
         print(str(exc), file=sys.stderr)
         return 1
+    except OSError as exc:
+        print(f"cannot write kernel bundle: {exc}", file=sys.stderr)
+        return 2
     run.remote_ref = bundle["ref"]
     _safe_update(runs_dir, run.id, remote_ref=bundle["ref"], status="running")
     try:

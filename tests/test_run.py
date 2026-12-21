@@ -1069,6 +1069,17 @@ def test_skill_install(tmp_path, monkeypatch, capsys):
     assert main(["skill", "install"]) == 0
 
 
+def test_skill_install_write_failure_exits_2(monkeypatch, capsys):
+    def boom(source, dest):
+        raise OSError("readonly")
+
+    monkeypatch.setattr(cli_mod.skill_mod, "install", boom)
+    assert main(["skill", "install"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot install skill" in err
+    assert "Traceback" not in err
+
+
 def test_fetch_colab_local_prep_failure_exits_2(tmp_path, monkeypatch, capsys):
     config = project(tmp_path)
     runs = tmp_path / "runs"
@@ -1217,6 +1228,83 @@ def test_run_colab_local_prep_failure_keeps_running(tmp_path, monkeypatch, capsy
         assert not any(argv[1] == "stop" for argv in calls if len(argv) > 1)
     else:
         assert calls[-1] == ["colab", "stop", "-s", run_id]
+
+
+def test_run_colab_local_prep_failure_warns_when_stop_fails(tmp_path, monkeypatch, capsys):
+    colab_up(monkeypatch)
+    config = project(tmp_path)
+
+    def fake_run_step(argv, stdin=None):
+        if len(argv) > 1 and argv[1] == "stop":
+            raise AdapterError("stop down")
+
+    monkeypatch.setattr(cli_mod.base_mod, "run_step", fake_run_step)
+
+    def boom(*args, **kwargs):
+        raise OSError("readonly")
+
+    monkeypatch.setattr(cli_mod, "_ensure_local_dirs", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "may still be running" in err
+    assert f"trem stop {run_id}" in err
+    assert ledger.load(runs, run_id).status == "running"
+
+
+def test_run_kaggle_kernel_write_failure_exits_2(tmp_path, monkeypatch, capsys):
+    config = project(tmp_path)
+    kaggle_up(monkeypatch)
+    monkeypatch.setattr(cli_mod.kaggle_mod, "oauth_username", lambda: None)
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_mod.kaggle_mod, "build_kernel_dir", boom)
+    runs = tmp_path / "runs"
+    assert (
+        main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--script",
+                str(tmp_path / "train.py"),
+                "--seed",
+                "7",
+                "--yes",
+                "--provider",
+                "kaggle",
+                "--runs-dir",
+                str(runs),
+            ]
+        )
+        == 2
+    )
+    run_id = next(p for p in runs.iterdir() if p.is_dir()).name
+    assert ledger.load(runs, run_id).status == "queued"
+    err = capsys.readouterr().err
+    assert "cannot write kernel bundle" in err
+    assert "disk full" in err
+    assert "Traceback" not in err
 
 
 def test_run_kaggle_local_prep_failure_keeps_running(tmp_path, monkeypatch, capsys):

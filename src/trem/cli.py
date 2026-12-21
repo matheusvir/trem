@@ -419,7 +419,14 @@ def _run_colab(argv, spec, placement, run) -> int:
     try:
         _execute(seq.steps)
         collect = colab_mod.build_collect_steps(run.id, seq.remote_dir, spec.artifacts, run_dir)
-        _ensure_local_dirs(run_dir, spec.artifacts)
+        try:
+            _ensure_local_dirs(run_dir, spec.artifacts)
+        except OSError as exc:
+            print(f"cannot create local artifact directory {run_dir}: {exc}", file=sys.stderr)
+            print(f"resume with 'trem fetch {run.id} --config {argv.config}'", file=sys.stderr)
+            if not argv.keep:
+                _best_effort_stop(run.id)
+            return 2
         landed = _collect(collect, spec.artifacts)
     except KeyboardInterrupt:
         return _interrupt_exit(run.id, keep=argv.keep)
@@ -481,7 +488,12 @@ def _run_kaggle(argv, spec, placement, run) -> int:
     try:
         kaggle_mod.push(kernel_dir)
         final = kaggle_mod.wait(bundle["ref"], timeout_s=argv.wait_timeout)
-        _ensure_local_dirs(run_dir, spec.artifacts)
+        try:
+            _ensure_local_dirs(run_dir, spec.artifacts)
+        except OSError as exc:
+            print(f"cannot create local artifact directory {run_dir}: {exc}", file=sys.stderr)
+            print(f"resume with 'trem fetch {run.id} --config {argv.config}'", file=sys.stderr)
+            return 2
         kaggle_mod.fetch(bundle["ref"], run_dir)
     except kaggle_mod.WaitTimeout as exc:
         tail = exc.last_output.strip()[-200:]
@@ -649,11 +661,19 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
         out = _Path(argv.out) if argv.out else _Path(argv.runs_dir) / run.id
         try:
             _ensure_local_dirs(out, spec.artifacts)
+        except OSError as exc:
+            print(f"cannot write artifacts to {out}: {exc}", file=sys.stderr)
+            return 2
+        try:
             kaggle_mod.fetch(run.remote_ref, out)
         except AdapterError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        manifest_mod.write(out, run=run, artifacts=spec.artifacts)
+        try:
+            manifest_mod.write(out, run=run, artifacts=spec.artifacts)
+        except OSError as exc:
+            print(f"artifacts in {out}; manifest not written: {exc}", file=sys.stderr)
+            return 2
         print(f"artifacts in {out}")
         return 0
     if not run.remote_dir:
@@ -663,9 +683,17 @@ def cmd_fetch(argv: argparse.Namespace) -> int:
     collect = colab_mod.build_collect_steps(
         run.remote_ref or run.id, run.remote_dir, spec.artifacts, out
     )
-    _ensure_local_dirs(out, spec.artifacts)
+    try:
+        _ensure_local_dirs(out, spec.artifacts)
+    except OSError as exc:
+        print(f"cannot write artifacts to {out}: {exc}", file=sys.stderr)
+        return 2
     landed = _collect(collect, spec.artifacts)
-    manifest_mod.write(out, run=run, artifacts=landed)
+    try:
+        manifest_mod.write(out, run=run, artifacts=landed)
+    except OSError as exc:
+        print(f"artifacts in {out}; manifest not written: {exc}", file=sys.stderr)
+        return 2
     if spec.artifacts and not landed:
         return 1
     print(f"artifacts in {out}")

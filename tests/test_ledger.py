@@ -54,6 +54,48 @@ def test_create_avoids_colliding_ids(monkeypatch, tmp_path):
     assert loaded_second.spec_hash == "b"
 
 
+@pytest.mark.parametrize(
+    "bad_id",
+    ["../../x", "../x", "/abs/path", "a/b", "..", ".", "", "a\\b"],
+)
+def test_invalid_run_id_rejected_without_touching_filesystem(tmp_path, bad_id):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "run.json"
+    sentinel.write_text(
+        json.dumps(
+            {
+                "id": "outside",
+                "spec_hash": "abc",
+                "seed": 1,
+                "provider": "colab",
+                "machine": "cpu",
+            }
+        )
+    )
+    original = sentinel.read_text()
+    runs_dir = tmp_path / "runs"
+    assert issubclass(ledger.InvalidRunId, ValueError)
+    with pytest.raises(ledger.InvalidRunId):
+        ledger.load(runs_dir, bad_id)
+    with pytest.raises(ledger.InvalidRunId):
+        ledger.update(runs_dir, bad_id, status="running")
+    assert not runs_dir.exists()
+    assert sentinel.read_text() == original
+
+
+def test_suffixed_generated_id_loads_and_updates(monkeypatch, tmp_path):
+    monkeypatch.setattr(ledger, "datetime", _FrozenDatetime)
+    monkeypatch.setattr(ledger.secrets, "token_hex", lambda n: "abcdef01")
+    first = ledger.create(tmp_path, spec_hash="a", seed=1, provider="colab", machine="cpu")
+    second = ledger.create(tmp_path, spec_hash="b", seed=2, provider="colab", machine="cpu")
+    assert second.id == f"{first.id}-1"
+    updated = ledger.update(tmp_path, second.id, status="running")
+    assert updated.id == second.id
+    assert updated.status == "running"
+    assert ledger.load(tmp_path, second.id).status == "running"
+
+
 def test_create_exhausts_id_attempts(monkeypatch, tmp_path):
     monkeypatch.setattr(ledger, "datetime", _FrozenDatetime)
     monkeypatch.setattr(ledger.secrets, "token_hex", lambda n: "abcdef01")

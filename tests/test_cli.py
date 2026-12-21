@@ -81,6 +81,17 @@ def test_fetch_corrupt_ledger_exits_1(capsys, tmp_path):
     assert "Traceback" not in err
 
 
+@pytest.mark.parametrize("command", ["status", "stop"])
+def test_invalid_run_id_exits_1_without_traceback(capsys, tmp_path, command):
+    runs = tmp_path / "outer" / "runs"
+    assert main([command, "../../anything", "--runs-dir", str(runs)]) == 1
+    captured = capsys.readouterr()
+    assert "unknown run" in captured.err
+    assert "Traceback" not in captured.err
+    assert not (tmp_path / "outer").exists()
+    assert not (tmp_path / "anything").exists()
+
+
 def test_quota_reports_both_providers(capsys, monkeypatch):
     import trem.cli as cli_mod
 

@@ -17,6 +17,10 @@ class CorruptRun(ValueError):
     """run.json exists but cannot be decoded into a Run."""
 
 
+class InvalidRunId(ValueError):
+    """run id is not a single safe path component."""
+
+
 @dataclass
 class Run:
     id: str
@@ -104,6 +108,12 @@ def update(runs_dir: str | Path, run_id: str, **fields) -> Run:
 
 
 def _dir(runs_dir: str | Path, run_id: str) -> Path:
+    if (
+        not isinstance(run_id, str)
+        or run_id in ("", ".", "..")
+        or any(char in run_id for char in ("/", "\\", "\x00"))
+    ):
+        raise InvalidRunId(f"invalid run id: {run_id!r}")
     return Path(runs_dir) / run_id
 
 

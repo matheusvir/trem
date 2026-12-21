@@ -1,3 +1,4 @@
+import base64
 import json
 
 import pytest
@@ -37,6 +38,8 @@ def test_bundle_is_pushable(tmp_path):
     assert "sys.argv = ['train.py', '--seed', '7', '--out', '/kaggle/working']" in main
     assert "print('hi')" in main
     assert "_trem_ns = exec(compile(_trem_source" in main
+    assert "base64" not in main
+    assert "sys.path" not in main
 
 
 def test_bundle_cpu_no_gpu_no_internet(tmp_path, monkeypatch):
@@ -112,6 +115,58 @@ def test_bundle_embeds_deps_and_enables_internet(tmp_path):
     assert "extra-index" not in main
     metadata = json.loads((tmp_path / "k" / "kernel-metadata.json").read_text())
     assert metadata["enable_internet"] is True
+
+
+def test_bundle_with_inputs_embeds_and_materializes(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    helper = tmp_path / "helper.py"
+    helper.write_text("VALUE = 21\n")
+    loader = tmp_path / "loader.py"
+    loader.write_text("def load():\n    return 2\n")
+    s = job.JobSpec(
+        inputs=[
+            job.Input(local=str(helper), remote="helper.py"),
+            job.Input(local=str(loader), remote="data/loader.py"),
+        ],
+        run_cmd="python train.py --seed {seed} --out {out}",
+    )
+    kernel = tmp_path / "kernel"
+    kaggle.build_kernel_dir(
+        s, "cpu", script=script, seed=7, session="s1", kernel_dir=kernel, username="u"
+    )
+    main = (kernel / "trem_main.py").read_text()
+    assert base64.b64encode(b"VALUE = 21\n").decode("ascii") in main
+    assert base64.b64encode(b"def load():\n    return 2\n").decode("ascii") in main
+    assert "os.makedirs" in main
+    assert "base64.b64decode" in main
+    assert "sys.path.insert(0, os.getcwd())" in main
+    assert "'data/loader.py'" in main
+    assert not (kernel / "helper.py").exists()
+    assert not (kernel / "data").exists()
+    assert sorted(p.name for p in kernel.iterdir()) == ["kernel-metadata.json", "trem_main.py"]
+
+
+def test_bundle_missing_input_rejected(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    s = job.JobSpec(inputs=[job.Input(local=str(tmp_path / "nope.py"), remote="nope.py")])
+    with pytest.raises(AdapterError, match="input not found: nope.py"):
+        kaggle.build_kernel_dir(
+            s, "cpu", script=script, seed=1, session="s", kernel_dir=tmp_path / "k", username="u"
+        )
+
+
+def test_bundle_input_collides_with_script_name(tmp_path):
+    script = tmp_path / "train.py"
+    script.write_text("print('hi')\n")
+    helper = tmp_path / "helper.py"
+    helper.write_text("x = 1\n")
+    s = job.JobSpec(inputs=[job.Input(local=str(helper), remote="train.py")])
+    with pytest.raises(AdapterError, match="conflicts with the script name"):
+        kaggle.build_kernel_dir(
+            s, "cpu", script=script, seed=1, session="s", kernel_dir=tmp_path / "k", username="u"
+        )
 
 
 def test_pip_specs_skips_comments_and_options(tmp_path):

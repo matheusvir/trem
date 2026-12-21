@@ -21,6 +21,7 @@ KNOWN_KEYS = {
     "size",
     "est_hours",
     "deps",
+    "inputs",
     "artifacts",
     "provider_pref",
     "run_cmd",
@@ -33,6 +34,7 @@ vram_gb: 0
 size: light  # light (2h default) | medium (est_hours < 12h) | long (needs chaining)
 # est_hours: 6  # exact estimate; medium needs est_hours < 12 to fit
 deps: requirements.txt  # or null
+# inputs: [model.py, data/loader.py]  # extra project files uploaded with the script
 artifacts:
   - metrics.json
 provider_pref: [colab, kaggle]
@@ -45,12 +47,19 @@ class JobError(ValueError):
 
 
 @dataclass(frozen=True)
+class Input:
+    local: str  # absolute after job.load, like deps
+    remote: str  # normalized relative posix path on the runner
+
+
+@dataclass(frozen=True)
 class JobSpec:
     accelerator: str = "none"
     vram_gb: float = 0
     size: str = "medium"
     est_hours: float | None = None
     deps: str | None = None
+    inputs: list[Input] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
     provider_pref: list[str] = field(default_factory=lambda: list(DEFAULT_PROVIDER_PREF))
     run_cmd: str = "python train.py --seed {seed}"
@@ -82,10 +91,19 @@ def load(path: str | Path) -> JobSpec:
     if unknown:
         raise JobError(f"unknown keys: {sorted(unknown)}")
     spec = validate(dict(raw))
+    config_dir = Path(path).resolve().parent
     if isinstance(spec.deps, str) and spec.deps:
         deps = Path(spec.deps)
         if not deps.is_absolute():
-            spec = replace(spec, deps=str(Path(path).resolve().parent / deps))
+            spec = replace(spec, deps=str(config_dir / deps))
+    if spec.inputs:
+        resolved = []
+        for inp in spec.inputs:
+            local = Path(inp.local)
+            if not local.is_absolute():
+                local = config_dir / local
+            resolved.append(replace(inp, local=str(local)))
+        spec = replace(spec, inputs=resolved)
     return spec
 
 
@@ -135,6 +153,27 @@ def validate(raw: dict) -> JobSpec:
         if _escapes_run_dir(name):
             raise JobError(f"artifact must be a relative path inside the run dir: {name!r}")
 
+    raw_inputs = raw.get("inputs", [])
+    if not isinstance(raw_inputs, list) or not all(isinstance(n, str) for n in raw_inputs):
+        raise JobError("inputs must be a list of strings")
+    inputs: list[Input] = []
+    seen_remotes: set[str] = set()
+    for name in raw_inputs:
+        if (
+            not name
+            or PurePosixPath(name).is_absolute()
+            or _escapes_run_dir(name)
+            or name.endswith("/")
+            or "\\" in name
+            or posixpath.normpath(name) == "."
+        ):
+            raise JobError(f"input must be a relative file path: {name!r}")
+        remote = posixpath.normpath(name)
+        if remote in seen_remotes:
+            raise JobError(f"duplicate input: {name!r}")
+        seen_remotes.add(remote)
+        inputs.append(Input(local=name, remote=remote))
+
     provider_pref = raw.get("provider_pref", list(DEFAULT_PROVIDER_PREF))
     if not isinstance(provider_pref, list) or not provider_pref:
         raise JobError("provider_pref must be a non-empty list")
@@ -161,6 +200,7 @@ def validate(raw: dict) -> JobSpec:
         size=size,
         est_hours=est_hours,
         deps=raw.get("deps"),
+        inputs=inputs,
         artifacts=list(artifacts),
         provider_pref=list(provider_pref),
         run_cmd=run_cmd,
